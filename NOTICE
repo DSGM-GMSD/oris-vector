@@ -1,7 +1,10 @@
 Oris Vector
 Copyright 2026 Dante González (DSGM-GMSD)
 
-Licensed under the Apache License, Version 2.0 (see LICENSE).
+Licensed under the Apache License, Version 2.0 (see LICENSE), except for the
+desktop GUI crate rust/crates/oris-vector-app, which is licensed under the
+GNU General Public License v3.0 only (see rust/crates/oris-vector-app/LICENSE)
+because it links the Slint toolkit under Slint's GPL-3.0-only license.
 
 ------------------------------------------------------------------------------------
 
@@ -22,9 +25,14 @@ software:
 
 3. VTracer (https://github.com/visioncortex/vtracer)
    Licensed under MIT / Apache-2.0, used as an optional fallback tracer;
-   Oris Vector's desktop UI UX (live SVG DOM comparator, curve inspector,
+   Oris Vector's desktop UI UX (live SVG comparator, curve inspector,
    collapsible sidebar) is inspired by VTracer Desktop (`vtracer.app`).
 
-4. Tauri Commons (`wry` and `tao`, https://github.com/tauri-apps/wry)
-   Copyright The Tauri Programme within The Commons Conservancy
-   Licensed under Apache-2.0 OR MIT, powering the cross-platform native WebView shell.
+4. Slint (https://slint.dev, https://github.com/slint-ui/slint)
+   Copyright SixtyFPS GmbH
+   Used by the desktop GUI (oris-vector-app) under the GNU General Public
+   License v3.0 only (GPL-3.0-only), one of Slint's available licenses.
+
+5. resvg / usvg / tiny-skia (https://github.com/linebender/resvg)
+   Licensed under Apache-2.0 OR MIT, used for SVG self-fidelity scoring and the
+   desktop app's live viewport rendering.

@@ -127,12 +127,13 @@ All model and training code is included in `train/` under Apache-2.0:
 
 Oris Vector includes a full native Rust workspace with **zero Python runtime**:
 - **`oris-vector-core`** — Embeds `inkvec` in-memory, `restorer_v2_1.onnx` (`6.88M`), compact `upscaler_v1.onnx` (`1.0M`, `3.95 MB`, automatic 2× super-resolution for `<= 192 px` logos: `+6.4` to `+11.2 dB` PSNR & `Edge F1 0.50 → 0.89` vs Bicubic), faithful background preservation (`whiten_paper = false` default), in-memory `resvg` self-SSIM routing, and pure-Rust `whole_shapes` primitive fitting.
-- **`oris-vector-app`** — Native cross-platform WebView desktop app (`wry` + `tao` + authenticated local Rust backend) with:
-  - **Real live `<svg>` DOM** rendering (infinitely crisp zoom, native path hover highlight `#ffd60a`, hide/show individual shapes to inspect layers underneath)
-  - Interactive **A/B Split comparator**, **synchronized Side-by-Side** view, Full-Canvas focus mode, Light & Dark themes, and transparency checkerboard
-  - **Bezier Curve & Path Inspector** displaying shape bounding boxes, anchors, and cubic control handles
-  - All tuning controls (`colors`, `precision`, `min_area`, `merge`, `Quality/Balanced/Fast`, `AI Restorer`, `--whiten-paper` opt-in, `--no-background`, `whole_shapes`, `editability`, `hypotheses`)
-  - **Drag-and-drop & Clipboard Paste + Parallel Bulk Filmstrip/Export** for folders and multi-file batches with Rayon workers and `--browser` mode fallback
+- **`oris-vector-app`** — Native cross-platform desktop app written **entirely in Rust with a [Slint](https://slint.dev) UI** (no WebView, no local HTTP server, no JavaScript) with:
+  - **Crisp live-SVG viewport**: the visible region is re-rasterized with `resvg` at the window's physical resolution on every zoom/pan (coalesced on a background thread), so vectors stay razor sharp at any zoom while the original bitmap is shown pixel-exact
+  - Interactive **A/B Split comparator**, **synchronized Side-by-Side** view, SVG-only / Original-only views, Full-Canvas focus mode, Light & Dark themes (persisted), and transparency checkerboard
+  - **Bézier Curve & Path Inspector**: click any shape to see its tag, fill color and anchor count, with its bounding box, anchors and cubic control handles drawn on top; hide/show it to inspect the layers underneath
+  - All tuning controls (`colors`, `precision`, `min_area`, `merge`, `Quality/Balanced/Fast`, `AI Restorer`, `Upscaler 2×`, `--whiten-paper` opt-in, `--no-background`, `whole_shapes`, `editability`, `harmonize`, `detect_strokes`, `hypotheses`, `max_dim`) with debounced live re-trace
+  - **Native OS drag-and-drop, Clipboard Paste (Ctrl+V) + Parallel Bulk Filmstrip/Export** for folders and multi-file batches with Rayon workers
+  - Keyboard shortcuts: `Ctrl+O` open · `Ctrl+Shift+O` open folder · `Ctrl+S` save · `Ctrl+V` paste · `0` fit · `1` actual size · `+`/`-` zoom · `I` inspector · `F` focus · `←`/`→` previous/next image
 - **`oris-vector-cli`** — Single-file & Rayon parallel `--bulk` CLI.
 
 ### Build & Run (Rust)
@@ -140,8 +141,9 @@ Oris Vector includes a full native Rust workspace with **zero Python runtime**:
 cd rust
 cargo build --release --workspace
 
-# Launch Desktop GUI
+# Launch Desktop GUI (optionally pass images or folders to queue)
 ./target/release/oris-vector-app
+./target/release/oris-vector-app ./logos/ extra.png
 
 # Single file CLI
 ./target/release/oris-vector-cli ../input.png -o ../output.svg --weights ../checkpoints/restorer-v2/restorer_v2_1.onnx
@@ -150,6 +152,9 @@ cargo build --release --workspace
 ./target/release/oris-vector-cli --bulk ./input_folder -o ./output_svgs --weights ../checkpoints/restorer-v2/restorer_v2_1.onnx
 ```
 *(Requires `onnxruntime.dll` / `libonnxruntime.so` next to the binary or via `--ort-dylib` / `ORT_DYLIB_PATH`.)*
+
+On Linux, building the desktop app needs the fontconfig and xkbcommon development headers:
+`sudo apt-get install pkg-config libfontconfig1-dev libxkbcommon-dev`.
 
 ### Rust vs Python Validation (30-image stratified check)
 
@@ -176,13 +181,14 @@ cd rust && cargo test --workspace
 ## Roadmap
 
 1. **Shared Rust Engine Crate (`oris-vector-core` + CLI)** — ✅ **Done** (`rust/crates/oris-vector-core` + `oris-vector-cli`).
-2. **Desktop Bulk Vectorizer App (`oris-vector-app`)** — ✅ **Done** (`rust/crates/oris-vector-app`: native `egui`/`eframe` VTracer-style UI + drag-and-drop parallel bulk queue).
+2. **Desktop Bulk Vectorizer App (`oris-vector-app`)** — ✅ **Done** (`rust/crates/oris-vector-app`: pure Rust + Slint VTracer-style UI + drag-and-drop parallel bulk queue).
 3. **TraceDraw Bitmap Tracer Integration** — Upgrade [tracedraw/tracedraw](https://github.com/tracedraw/tracedraw)'s *Trace Bitmap* engine while preserving all editor adjustment controls.
 
 ---
 
 ## License & Acknowledgments
 
-- **Oris Vector** is licensed under the **Apache License, Version 2.0** (see [`LICENSE`](LICENSE) and [`NOTICE`](NOTICE)).
+- **Oris Vector** is licensed under the **Apache License, Version 2.0** (see [`LICENSE`](LICENSE) and [`NOTICE`](NOTICE)) — this covers the Python pipeline, `oris-vector-core` and `oris-vector-cli`.
+- The desktop GUI **`oris-vector-app`** uses [Slint](https://slint.dev) under its open-source **GPL-3.0-only** license, so the app crate and its binary are distributed under **GPL-3.0-only** (see [`rust/crates/oris-vector-app/LICENSE`](rust/crates/oris-vector-app/LICENSE)). The Apache-2.0 code it links is GPLv3-compatible and remains available under Apache-2.0 on its own.
 - Built on **[logolabs/inkvec](https://github.com/logolabs/inkvec)** (Apache-2.0) — upstream notices preserved in [`third_party/inkvec/`](third_party/inkvec/).
 - Benchmark visual examples use open-licensed assets from Lucide (ISC/MIT), Material Icons (Apache-2.0), Noto Emoji (Apache-2.0), Fluent Emoji (MIT), OpenClipart (CC0), and Google Fonts (OFL-1.1).
