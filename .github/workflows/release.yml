@@ -158,6 +158,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ github.event.inputs.tag || github.ref_name }}
+          target_commitish: ${{ github.sha }}
           name: "Oris Vector ${{ github.event.inputs.tag || github.ref_name }} (Windows / Linux / macOS)"
           files: release_assets/*
           body: |
