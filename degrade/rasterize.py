@@ -112,8 +112,15 @@ def degrade_image(
     seed: int,
     *,
     out_format: str | None = None,
+    posterize: bool = True,
 ) -> tuple[Image.Image, dict]:
-    """Apply seeded degradations. Returns RGB image and metadata."""
+    """Apply seeded degradations. Returns RGB image and metadata.
+
+    posterize=False draws the same random numbers but skips the posterize step,
+    so blur/downscale/noise/JPEG/paper stay identical for a seed. Posterizing
+    shifts every colour (white -> #e0e0e0 at 3 bits), which leaves no single right
+    answer for "trace what is visible" (PLAN.md, "Principio rector").
+    """
     rng = random.Random(seed)
     meta: dict = {"seed": seed}
 
@@ -140,8 +147,9 @@ def degrade_image(
     # posterize
     if rng.random() < 0.55:
         bits = rng.randint(3, 6)
-        rgb = ImageOps.posterize(rgb, bits)
-        meta["posterize_bits"] = bits
+        if posterize:
+            rgb = ImageOps.posterize(rgb, bits)
+        meta["posterize_bits"] = bits if posterize else None
     else:
         meta["posterize_bits"] = None
 
