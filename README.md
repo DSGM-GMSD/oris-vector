@@ -61,7 +61,12 @@ Oris Vector uses a **3-tier pixel-only router** (`refine/run_v2.py`) so clean fi
 
 ## Quickstart
 
-### 1. Install Python dependencies
+### Prebuilt Downloads (Windows / Linux / macOS)
+
+Download the ready-to-run archive for your OS from [**GitHub Releases**](https://github.com/DSGM-GMSD/oris-vector/releases/latest) (`windows-x86_64.zip`, `linux-x86_64.tar.gz`, or `macos-arm64.tar.gz`):
+- Every archive bundles `oris-vector-app` (desktop GUI), `oris-vector-cli`, `restorer_v2_1.onnx`, and the ONNX Runtime shared library — extract and launch `oris-vector-app` directly with **zero installation**.
+
+### Building from Source (Python CLI)
 ```bash
 git clone https://github.com/DSGM-GMSD/oris-vector.git
 cd oris-vector
