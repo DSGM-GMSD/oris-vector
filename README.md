@@ -18,16 +18,21 @@ Our goal is to **vectorize bitmaps the way a human designer would**: producing c
 
 All benchmarks compare vectorized SVGs back against their **ground-truth source SVGs** across multiple independent, leak-free corpora (`0` training overlap).
 
-### 1. Degraded Inputs (`bench_v6 heavy`, `n = 290`, 8 icon/logo/emoji/synthetic families)
+### 1. Degraded Inputs (`heavy2`: `bench_v6` `n = 290` + `bench_type` `n = 40`)
 
-| Engine | Mean SSIM ↑ | FLIP ↓ | `dE00` ↓ | Geom Error ↓ | Edge F1 ↑ | Nodes ↓ | Time/img |
+Design principle: **trace what is visible**, the way a person would. A tinted or coloured
+ground is part of the picture and stays in the SVG; changing it is an edit the user makes.
+So `heavy2` keeps the blur, downscale, noise, JPEG and paper colour of the original
+`heavy` condition (same seeds) but no posterization (which shifts every colour), and it
+scores against the artist's SVG **on the same paper colour** the input shows.
+
+| Corpus (`heavy2`, default settings) | SSIM ↑ | FLIP ↓ | `dE00` ↓ | Geom Error ↓ | Edge F1 ↑ | Nodes ↓ | `p95` |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| Baseline (`v6` / Inkvec Denoiser 19.7M) | `0.9236` | `0.0888` | `1.69` | `0.86 px` | `0.8822` | `246.8` | — |
-| Oris v10 (`NAFNetRestorer v2`, 6.9M) | `0.9748` | `0.0576` | `1.009` | `0.606 px` | `0.9430` | `104.7` | `4.30 s` |
-| **Oris v10.1 / v10.2 (`restorer_v2_1.onnx`)** | **`0.9835`** | **`0.0522`** | **`0.886`** | **`0.537 px`** | **`0.9502`** | **`90.8` (−63%)** | **`2.92 s`** |
+| `bench_v6` (`n=290`, 8 icon/logo/emoji/synthetic families) | **`0.9852`** | `0.0578` | `0.924` | `0.561 px` | `0.9518` | `104.9` | `6.3 s` |
+| `bench_type` (`n=40`, 16 unseen fonts) | **`0.9824`** | `0.0690` | `1.405` | `1.050 px` | `0.9394` | `177.0` | `5.5 s` |
 
-- **Zero failures (`0/290`)**; worst-case heavy outlier raised from `0.387` (`v10`) to **`0.8848`**.
-- **Per-family `heavy` SSIM highlights (`v6 → v10.1+`):** `lucide` `0.9628 → 0.9836`, `material` `0.8803 → 0.9921`, `simple-icons` `0.7741 → 0.9928`, `logo` `0.9301 → 0.9767`, `openmoji` `0.9680 → 0.9868`, `fluent_color` `0.9343 → 0.9660`.
+- **Zero failures (`0/330`)**. Weakest families: `fluent_color` (gradients) `0.969`, `outlined_text` `0.963`, `logo` `0.976`.
+- Numbers published before 2026-11-30 (`heavy` SSIM `0.9835`) turned light paper white and were scored against white references; they are not comparable.
 
 ### 2. Web JPEGs & Large-Image Speedup (`400–512 px`)
 
@@ -36,7 +41,6 @@ All benchmarks compare vectorized SVGs back against their **ground-truth source 
 | **`bench_v6`** | `web` (`80` stratified, `v10.1`) | `0.9905` | `0.359` | `0.9837` | `9.92 s` | `19.7 s` |
 | **`bench_v6`** | **`web` (`80` stratified, `v10.2`)** | **`0.9903`** | `0.374` | `0.9826` | **`2.43 s` (4.08× faster)** | **`4.5 s` (4.38× faster)** |
 | **`bench_type`** | `web` (`40`, 16 unseen fonts, `v10.2`) | **`0.9941`** | **`0.297`** | **`0.9957`** | **`3.85 s` (−33%)** | **`8.0 s`** |
-| **`bench_type`** | `heavy` (`40`, 16 unseen fonts) | **`0.9825`** | **`1.295`** | **`0.9473`** | **`2.10 s`** | **`3.0 s`** |
 
 ---
 
@@ -48,12 +52,12 @@ Oris Vector uses a **3-tier pixel-only router** (`refine/run_v2.py`) so clean fi
    Sharp lossless PNGs (including native 32-bit alpha & `<linearGradient>`/`<radialGradient>` artwork) trace directly through `Inkvec` and pass a strict self-SSIM gate.
 2. **Pre-pass — `NAFNetRestorer v2.1` (`refine/restorer.py`, `27.75 MB` ONNX):**
    - ONNX-safe & DirectML-safe `NAFNetRestorer(width=48)` (`6,884,787` params, `GroupNorm(1, C)`, linear residual head — no `Sigmoid` saturation).
-   - Removes Gaussian blur, JPEG ringing, and downscale aliasing **while faithfully preserving original background colors by default** (`whiten_paper=False`; opt-in via `--whiten-paper` when cleaning photographed/aged paper scans).
+   - Removes Gaussian blur, JPEG ringing, and downscale aliasing **while keeping the visible background colour** (tinted, coloured or grey grounds are traced as they look).
    - Adaptive CPU tiling (`256 / 512 / 384 / 512`) eliminates redundant 4-tile overlap on `257–512 px` rasters.
 3. **Tier 2 — Restored Direct Inkvec (`try_restored_direct`):**
    If the restored raster reaches crisp edge spread (`< 2.6`) and high self-fidelity, it goes directly to Inkvec Quality mode (preserving thin outlines, typography, smooth gradients, and faithful colored grounds while skipping `--editability` superlinear overhead on `>300 px` complex scenes).
 4. **Tier 3 — Sub-pixel Coverage Fallback (`refine/subpixel_trace.py`):**
-   Handles extreme blur or explicit `--whiten-paper` paper-whitening scans via K-means palette extraction, anti-edge-spill ink assignment, and `2×` smooth coverage tracing.
+   Handles extreme blur via K-means palette extraction, anti-edge-spill ink assignment, and `2×` smooth coverage tracing.
 5. **Post-pass — Geometric Primitives (`refine/whole_shapes.py`):**
    MDL-gated replacement of polygonal/bezier approximations with analytic `<rect>`, `<circle>`, **rotated `<ellipse>`** (normalized algebraic fit + exact Newton distance check), **concentric stroked frames** (`<rect [rx] fill="none" stroke=...>` / `<circle>`), regular polygons, and stars.
 
@@ -108,7 +112,6 @@ python oris_vector.py artwork.png -o artwork.svg --meta-out meta.json
 - `--use-symbols` — Deduplicate repeated harmonized shapes into `<defs>/<use>`
 - `--monochrome` / `--bilevel` — Black ink artwork or two-tone scan/stamp modes
 - `--editability` — Force Inkvec `--editability` even on `>300 px` inputs
-- `--whiten-paper` — Whiten uniform aged/tinted scan paper backgrounds to `#ffffff` (off by default; preserves original background color)
 - `--sketch` / `--sketch-strokes` — Illumination-normalized scan/sketch vectorization
 - `--no-restore` — Bypass `NAFNetRestorer` pre-pass
 
@@ -126,12 +129,12 @@ All model and training code is included in `train/` under Apache-2.0:
 ## Native Rust Desktop App (`oris-vector-app`) & Core CLI (`rust/`)
 
 Oris Vector includes a full native Rust workspace with **zero Python runtime**:
-- **`oris-vector-core`** — Embeds `inkvec` in-memory, `restorer_v2_1.onnx` (`6.88M`), compact `upscaler_v1.onnx` (`1.0M`, `3.95 MB`, automatic 2× super-resolution for `<= 192 px` logos: `+6.4` to `+11.2 dB` PSNR & `Edge F1 0.50 → 0.89` vs Bicubic), faithful background preservation (`whiten_paper = false` default), in-memory `resvg` self-SSIM routing, and pure-Rust `whole_shapes` primitive fitting.
+- **`oris-vector-core`** — Embeds `inkvec` in-memory, `restorer_v2_1.onnx` (`6.88M`), compact `upscaler_v1.onnx` (`1.0M`, `3.95 MB`, automatic 2× super-resolution for `<= 192 px` logos: `+6.4` to `+11.2 dB` PSNR & `Edge F1 0.50 → 0.89` vs Bicubic), visible background colours kept as they look, in-memory `resvg` self-SSIM routing, and pure-Rust `whole_shapes` primitive fitting.
 - **`oris-vector-app`** — Native cross-platform desktop app written **entirely in Rust with a [Slint](https://slint.dev) UI** (no WebView, no local HTTP server, no JavaScript) with:
   - **Crisp live-SVG viewport**: the visible region is re-rasterized with `resvg` at the window's physical resolution on every zoom/pan (coalesced on a background thread), so vectors stay razor sharp at any zoom while the original bitmap is shown pixel-exact
   - Interactive **A/B Split comparator**, **synchronized Side-by-Side** view, SVG-only / Original-only views, Full-Canvas focus mode, Light & Dark themes (persisted), and transparency checkerboard
   - **Bézier Curve & Path Inspector**: click any shape to see its tag, fill color and anchor count, with its bounding box, anchors and cubic control handles drawn on top; hide/show it to inspect the layers underneath
-  - All tuning controls (`colors`, `precision`, `min_area`, `merge`, `Quality/Balanced/Fast`, `AI Restorer`, `Upscaler 2×`, `--whiten-paper` opt-in, `--no-background`, `whole_shapes`, `editability`, `harmonize`, `detect_strokes`, `hypotheses`, `max_dim`) with debounced live re-trace
+  - All tuning controls (`colors`, `precision`, `min_area`, `merge`, `Quality/Balanced/Fast`, `AI Restorer`, `Upscaler 2×`, `--no-background`, `whole_shapes`, `editability`, `harmonize`, `detect_strokes`, `hypotheses`, `max_dim`) with debounced live re-trace
   - **Native OS drag-and-drop, Clipboard Paste (Ctrl+V) + Parallel Bulk Filmstrip/Export** for folders and multi-file batches with Rayon workers
   - Keyboard shortcuts: `Ctrl+O` open · `Ctrl+Shift+O` open folder · `Ctrl+S` save · `Ctrl+V` paste · `0` fit · `1` actual size · `+`/`-` zoom · `I` inspector · `F` focus · `←`/`→` previous/next image
 - **`oris-vector-cli`** — Single-file & Rayon parallel `--bulk` CLI.
@@ -156,13 +159,23 @@ cargo build --release --workspace
 On Linux, building the desktop app needs the fontconfig and xkbcommon development headers:
 `sudo apt-get install pkg-config libfontconfig1-dev libxkbcommon-dev`.
 
-### Rust vs Python Validation (30-image stratified check)
+### Rust vs Python Validation (2026-11-30, same items, paired bootstrap 95 % CI)
 
-| Subset | Python v10.2 (SSIM / geom / nodes) | Rust Release (SSIM / geom / nodes) | Rust `--bulk` Speedup |
-| :--- | :---: | :---: | :---: |
-| `bench_v6 web` (`400px`, `n=12`) | `0.9901` / `0.274 px` / `62.8` | **`0.9904` / `0.265 px` / `60.3`** | **`1.00 s/img` (`1.89×` faster)** |
-| `bench_v6 heavy` (`256px`, `n=12`, `--whiten-paper`) | `0.9766` / `0.451 px` / `69.8` | `0.9759` / `0.448 px` / **`65.8`** | **`0.68 s/img` (`2.31×` faster)** |
-| `bench_type web` (`512px`, `n=6`) | `0.9938` / `0.161 px` / `368.3` | **`0.9942`** / `0.186 px` / **`336.2`** | **`1.74 s/img` (`1.20×` faster)** |
+`bench_v6`: 80 items (10 per family) per condition; `bench_type`: all 40 per condition.
+Default settings; times include one process start per image.
+
+| Condition | Python SSIM / `dE00` / geom | Rust SSIM / `dE00` / geom | Verdict |
+| :--- | :---: | :---: | :--- |
+| `bench_v6 clean` | `0.9922` / `0.201` / `0.29 px` | `0.9930` / `0.144` / `0.15 px` | Rust equal or better |
+| `bench_v6 web` | `0.9907` / `0.373` / `0.47 px` | `0.9923` / `0.253` / `0.20 px` | Rust better (`dE00`, geom) |
+| `bench_v6 heavy2` | `0.9823` / `1.024` / `0.68 px` | `0.9862` / `0.754` / `0.39 px` | Rust better |
+| `bench_v6 small` (128 px) | `0.9802` / `0.555` / `0.51 px` | `0.9786` / `0.741` / `0.42 px` | Rust worse on colour (`upscaler_v1` auto) |
+| `bench_type clean` / `web` / `heavy2` | `0.9962` / `0.9942` / `0.9824` | `0.9962` / `0.9943` / `0.9828` | equal |
+| `bench_type small` (128 px) | `0.9859` / `0.475` / `0.19 px` | `0.9815` / `0.809` / `0.36 px` | Rust worse (`upscaler_v1` auto; +55 % nodes) |
+
+The 2× upscaler's `auto` mode currently fires on sharp small PNGs too, where it costs colour
+accuracy and nodes (`--upscale off`: `bench_type small` SSIM `0.9858`, `dE00` `0.476`); it is
+being changed to run only on small inputs that are not already clean.
 
 ---
 
@@ -182,7 +195,7 @@ cd rust && cargo test --workspace
 
 1. **Shared Rust Engine Crate (`oris-vector-core` + CLI)** — ✅ **Done** (`rust/crates/oris-vector-core` + `oris-vector-cli`).
 2. **Desktop Bulk Vectorizer App (`oris-vector-app`)** — ✅ **Done** (`rust/crates/oris-vector-app`: pure Rust + Slint VTracer-style UI + drag-and-drop parallel bulk queue).
-3. **TraceDraw Bitmap Tracer Integration** — Upgrade [tracedraw/tracedraw](https://github.com/tracedraw/tracedraw)'s *Trace Bitmap* engine while preserving all editor adjustment controls.
+3. **Real-world benchmark** — images as they actually arrive (screenshots, re-shared social-media images, phone photos, AI-generated logos, scans), judged blind by a person.
 
 ---
 
