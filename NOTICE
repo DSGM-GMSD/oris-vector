@@ -1,0 +1,24 @@
+Oris Vector
+Copyright 2026 Dante González (DSGM-GMSD)
+
+Licensed under the Apache License, Version 2.0 (see LICENSE).
+
+------------------------------------------------------------------------------------
+
+This product incorporates and/or invokes the following third-party open-source
+software:
+
+1. Inkvec (https://github.com/logolabs/inkvec)
+   Copyright 2026 LogoLabs and Stefan-Lucian Deleanu
+   Licensed under the Apache License, Version 2.0.
+   See third_party/inkvec/inkvec.LICENSE, third_party/inkvec/inkvec.NOTICE, and
+   third_party/inkvec/inkvec.THIRD_PARTY.md for upstream notices and dependency
+   attributions.
+
+2. NAFNet architecture concepts (SimpleGate / NAFBlock) inspired by:
+   "Simple Baselines for Image Restoration" (Chen et al., ECCV 2022, MIT License)
+   with custom ONNX-safe GroupNorm(1, C) / GlobalContext restorer weights trained
+   from scratch on clean open-licensed SVG/font corpora for Oris Vector.
+
+3. VTracer (https://github.com/visioncortex/vtracer)
+   Licensed under MIT / Apache-2.0, used as an optional fallback tracer.
