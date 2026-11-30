@@ -88,7 +88,7 @@ def test_pipeline_cli() -> None:
         assert out_clean.exists() and "<svg" in out_clean.read_text(encoding="utf-8")
 
         # Degraded JPEG on pastel-teal background with white interior hole:
-        # default whiten_paper=False preserves background color; whiten_paper=True whitens it.
+        # the visible ground is traced as it looks (PLAN.md, "Principio rector").
         import numpy as np
         from degrade.rasterize import rasterize_svg
         from score.compare import composite_on_bg
@@ -103,7 +103,7 @@ def test_pipeline_cli() -> None:
         dirty.save(p_dirty, quality=72)
 
         out_dirty = tdp / "dirty_preserve.svg"
-        m2 = run_v2(p_dirty, out_dirty, whiten_paper=False)
+        m2 = run_v2(p_dirty, out_dirty)
         assert out_dirty.exists() and "<svg" in out_dirty.read_text(encoding="utf-8")
         r_keep = np.asarray(composite_on_bg(rasterize_svg(out_dirty, 256)).convert("RGB"))
         corner_keep = np.median(r_keep[:20, :20].reshape(-1, 3), axis=0)
@@ -111,17 +111,9 @@ def test_pipeline_cli() -> None:
         assert np.max(np.abs(corner_keep - np.array(bg_col))) <= 12, f"background not preserved: {corner_keep}"
         assert center_keep.min() >= 240, f"interior white degraded: {center_keep}"
 
-        out_white = tdp / "dirty_whiten.svg"
-        m3 = run_v2(p_dirty, out_white, whiten_paper=True)
-        assert out_white.exists() and "<svg" in out_white.read_text(encoding="utf-8")
-        r_white = np.asarray(composite_on_bg(rasterize_svg(out_white, 256)).convert("RGB"))
-        corner_white = np.median(r_white[:20, :20].reshape(-1, 3), axis=0)
-        assert corner_white.min() >= 245, f"expected whitened background with --whiten-paper: {corner_white}"
-
         print(
             f"[OK] end-to-end CLI: clean={m1['route']} ({m1['elapsed_sec']}s), "
-            f"preserve_bg={m2['route']} corner={corner_keep.round(0).tolist()}, "
-            f"whiten_paper={m3['route']} corner={corner_white.round(0).tolist()}"
+            f"preserve_bg={m2['route']} corner={corner_keep.round(0).tolist()}"
         )
 
 

@@ -155,8 +155,8 @@ def _axis_w(start: int, n: int, tile: int) -> np.ndarray:
 def _preserve_background(inp01: np.ndarray, out01: np.ndarray) -> np.ndarray:
     """Restore uniform non-white backgrounds when the neural restorer bleached them.
 
-    By default, Oris Vector preserves the input's background color faithfully instead of
-    forcing tinted/colored grounds to white (use whiten_paper=True for aged paper scans).
+    Oris Vector traces what is visible (PLAN.md, "Principio rector"): a tinted or
+    coloured ground stays that colour; changing it is an edit the user makes in the SVG.
     """
     from scipy import ndimage as ndi
 
@@ -188,8 +188,6 @@ def _preserve_background(inp01: np.ndarray, out01: np.ndarray) -> np.ndarray:
 def restore_array(
     rgb01: np.ndarray,
     batch: int = 1,
-    *,
-    whiten_paper: bool = False,
 ) -> np.ndarray:  # the export fixes batch = 1
     """float32 HxWx3 in [0,1] -> same shape, restored."""
     h, w, _ = rgb01.shape
@@ -211,21 +209,20 @@ def restore_array(
             acc[y:y + tile_h, x0:x0 + tile_w] += o.transpose(1, 2, 0) * t
             wsum[y:y + tile_h, x0:x0 + tile_w] += t
     out = (acc / np.maximum(wsum, 1e-6))[:h, :w]
-    if not whiten_paper:
-        out = _preserve_background(rgb01, out)
+    out = _preserve_background(rgb01, out)
     out = np.round(np.clip(out, 0, 1) * 255) / 255
     hi = (out >= 1 - SNAP).all(-1, keepdims=True)
     lo = (out <= SNAP).all(-1, keepdims=True)
     return np.where(hi, 1.0, np.where(lo, 0.0, out)).astype(np.float32)
 
 
-def restore_image(img: Image.Image, *, whiten_paper: bool = False) -> Image.Image:
+def restore_image(img: Image.Image) -> Image.Image:
     from score.compare import composite_on_bg
 
     rgb = np.asarray(composite_on_bg(img).convert("RGB"), dtype=np.float32) / 255.0
-    return Image.fromarray((restore_array(rgb, whiten_paper=whiten_paper) * 255 + 0.5).astype(np.uint8))
+    return Image.fromarray((restore_array(rgb) * 255 + 0.5).astype(np.uint8))
 
 
-def restore_png(src: Path, dst: Path, *, whiten_paper: bool = False) -> Path:
-    restore_image(Image.open(src), whiten_paper=whiten_paper).save(dst)
+def restore_png(src: Path, dst: Path) -> Path:
+    restore_image(Image.open(src)).save(dst)
     return dst

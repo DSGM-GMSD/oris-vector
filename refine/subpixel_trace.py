@@ -580,7 +580,6 @@ def upsample_fields(fields: np.ndarray, scale: int = SCALE, sigma: float = 0.6) 
 def build_clean_map(
     dirty: Path,
     *,
-    mono_bg_white: bool = True,
     label_source: Path | None = None,
     sigma: float = 1.0,
     scale: int | None = None,
@@ -649,10 +648,8 @@ def build_clean_map(
     bg = _border_label(labels)
     if recolor_img is not None:
         prgb = recolour(labels, prgb, recolor_img.resize(work, Image.Resampling.LANCZOS))
-    # paper -> white when the background is light (training degradations tint
-    # the paper; GT is transparent). Dark backgrounds are kept.
-    if mono_bg_white and lab2rgb(plab[bg][None])[0].mean() > 190:
-        prgb[bg] = np.array([255.0, 255.0, 255.0])
+    # The background keeps the colour it shows (PLAN.md, "Principio rector"): no
+    # paper whitening. (Until 2026-11-30 a light background was forced to white.)
     hi = upsample_fields(fields, scale=scale, sigma=sigma * 0.6)
     out = prgb[hi].astype(np.uint8)
     hexes = []

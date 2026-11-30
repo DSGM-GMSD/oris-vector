@@ -1,7 +1,7 @@
 //! Oris Vector core Rust engine.
 //!
 //! Embeds Inkvec in-memory, `NAFNetRestorer v2.1` (`restorer_v2_1.onnx` via `ort`),
-//! faithful background color preservation (`whiten_paper: false` default), and
+//! visible background colours kept as they look (PLAN.md, "Principio rector"), and
 //! MDL-gated analytic whole-shape primitive fitting (`whole_shapes`).
 
 pub mod metrics;
@@ -70,7 +70,6 @@ pub struct OrisOptions {
     pub editability: Option<bool>,
     pub harmonize: bool,
     pub detect_strokes: bool,
-    pub whiten_paper: bool,
     pub restore: bool,
     pub upscale: UpscaleMode,
     pub whole_shapes: bool,
@@ -92,7 +91,6 @@ impl Default for OrisOptions {
             editability: None,
             harmonize: true,
             detect_strokes: true,
-            whiten_paper: false,
             restore: true,
             upscale: UpscaleMode::Auto,
             whole_shapes: true,
@@ -239,7 +237,7 @@ impl OrisEngine {
             UpscaleMode::Off => None,
             UpscaleMode::On => self.upscaler()?,
             UpscaleMode::Auto => {
-                if !opts.whiten_paper && max_side <= router::SMALL_MAX_SIDE {
+                if max_side <= router::SMALL_MAX_SIDE {
                     self.upscaler().ok().flatten()
                 } else {
                     None
@@ -484,7 +482,7 @@ mod tests {
     }
 
     #[test]
-    fn test_engine_clean_and_degraded_preserve_vs_whiten() {
+    fn test_engine_clean_and_degraded_keep_visible_bg() {
         let engine = OrisEngine::new(None, None);
         // 1) Clean rounded square
         let mut clean = ImageBuffer::from_pixel(128, 128, Rgba([255u8, 255, 255, 255]));
@@ -519,10 +517,9 @@ mod tests {
                 }
             }
             let blurred = image::imageops::blur(&DynamicImage::ImageRgb8(dirty), 1.5);
-            let mut opts_keep = OrisOptions::default();
-            opts_keep.whiten_paper = false;
+            let opts_keep = OrisOptions::default();
             let rk = engine
-                .vectorize_image(&DynamicImage::ImageRgba8(blurred.clone()), true, &opts_keep)
+                .vectorize_image(&DynamicImage::ImageRgba8(blurred), true, &opts_keep)
                 .expect("preserve bg");
             let rast_k = metrics::rasterize_svg_rgba(&rk.svg, 192).unwrap();
             let px_k = rast_k.get_pixel(8, 8);
@@ -532,19 +529,6 @@ mod tests {
                     && (px_k[2] as i32 - 228).abs() <= 12,
                 "expected preserved pastel bg, got {:?}",
                 px_k
-            );
-
-            let mut opts_wh = OrisOptions::default();
-            opts_wh.whiten_paper = true;
-            let rw = engine
-                .vectorize_image(&DynamicImage::ImageRgba8(blurred), true, &opts_wh)
-                .expect("whiten paper");
-            let rast_w = metrics::rasterize_svg_rgba(&rw.svg, 192).unwrap();
-            let px_w = rast_w.get_pixel(8, 8);
-            assert!(
-                px_w[0] >= 245 && px_w[1] >= 245 && px_w[2] >= 245,
-                "expected whitened bg, got {:?}",
-                px_w
             );
         }
     }

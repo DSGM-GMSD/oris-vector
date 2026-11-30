@@ -986,11 +986,6 @@ export component AppWindow inherits Window {
                                     selected => { Opts.changed(true); }
                                 }
                                 ToggleRow {
-                                    label: "Whiten Scan Paper";
-                                    checked <=> Opts.whiten-paper;
-                                    toggled => { Opts.changed(true); }
-                                }
-                                ToggleRow {
                                     label: "Fit Geometric Primitives";
                                     checked <=> Opts.whole-shapes;
                                     toggled => { Opts.changed(true); }

@@ -253,7 +253,7 @@ pub fn run_vectorize(
     let work_rgb = if opts.restore {
         if let Some(rst) = restorer {
             restored_used = true;
-            rst.restore_rgb(&flat_rgb, opts.whiten_paper)?
+            rst.restore_rgb(&flat_rgb)?
         } else {
             flat_rgb.clone()
         }
@@ -262,21 +262,13 @@ pub fn run_vectorize(
     };
 
     if restored_used {
-        let mut ok_direct = true;
-        if opts.whiten_paper {
-            let (bg, _) = border_stats_rgb(&work_rgb);
-            let bg_lum = (bg[0] as f64 + bg[1] as f64 + bg[2] as f64) / 3.0;
-            if (200.0..=250.0).contains(&bg_lum) {
-                ok_direct = false;
-            }
-        }
         let es = edge_spread(&work_rgb);
         let (es_lim, need_ssim) = if orig_es < 3.5 {
             (3.0, RESTORED_DIRECT_SSIM)
         } else {
             (2.6, 0.92)
         };
-        if ok_direct && es < es_lim {
+        if es < es_lim {
             let work_rgba = rgb_to_rgba_bytes(&work_rgb);
             let iv_opts = build_inkvec_opts(opts, max_side, false, false);
             if let Ok(traced) = inkvec::trace_rgba_restored(&work_rgba, w, h, &iv_opts) {

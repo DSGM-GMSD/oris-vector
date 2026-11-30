@@ -147,8 +147,8 @@ impl Restorer {
         &self.weights_path
     }
 
-    /// Restore an RGB8 image cleanly, preserving original background color unless `whiten_paper`.
-    pub fn restore_rgb(&self, rgb: &RgbImage, whiten_paper: bool) -> Result<RgbImage> {
+    /// Restore an RGB8 image cleanly, keeping the visible background colour.
+    pub fn restore_rgb(&self, rgb: &RgbImage) -> Result<RgbImage> {
         let w = rgb.width() as usize;
         let h = rgb.height() as usize;
         let mut inp01 = vec![0.0f32; w * h * 3];
@@ -238,9 +238,7 @@ impl Restorer {
             }
         }
 
-        if !whiten_paper {
-            preserve_background(&inp01, &mut out01, w, h);
-        }
+        preserve_background(&inp01, &mut out01, w, h);
 
         let mut out_img = RgbImage::new(w as u32, h as u32);
         for (i, px) in out_img.pixels_mut().enumerate() {

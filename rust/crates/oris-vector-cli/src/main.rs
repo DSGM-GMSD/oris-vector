@@ -99,8 +99,6 @@ struct Args {
     #[arg(long)]
     editability: bool,
     #[arg(long)]
-    whiten_paper: bool,
-    #[arg(long)]
     no_restore: bool,
     #[arg(long)]
     no_whole_shapes: bool,
@@ -144,7 +142,6 @@ fn main() {
         editability: if args.editability { Some(true) } else { None },
         harmonize: true,
         detect_strokes: true,
-        whiten_paper: args.whiten_paper,
         restore: !args.no_restore,
         upscale: args.upscale.into(),
         whole_shapes: !args.no_whole_shapes,

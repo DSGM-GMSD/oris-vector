@@ -628,7 +628,6 @@ impl Controller {
                 "off" => UpscaleMode::Off,
                 _ => UpscaleMode::Auto,
             },
-            whiten_paper: o.get_whiten_paper(),
             whole_shapes: o.get_whole_shapes(),
             monochrome: o.get_monochrome(),
             no_background: o.get_no_background(),
