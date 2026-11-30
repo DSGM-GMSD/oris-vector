@@ -1,0 +1,18 @@
+[package]
+name = "oris-vector-core"
+description = "High-precision raster-to-SVG engine built on Inkvec with NAFNetRestorer v2.1"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+inkvec = { git = "https://github.com/logolabs/inkvec", rev = "063398552190e9e8a1077338d6cbc4e902c387ed" }
+ort = { version = "=2.0.0-rc.13", default-features = false, features = ["std", "load-dynamic"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "bmp", "gif"] }
+resvg = "0.45"
+rayon = "1.10"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+regex = "1"
+thiserror = "2"

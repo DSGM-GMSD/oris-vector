@@ -9,5 +9,6 @@ __pycache__/
 checkpoints/
 bin/
 .pytest_cache/
+rust/target/
 .DS_Store
 Thumbs.db

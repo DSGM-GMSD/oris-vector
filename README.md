@@ -118,19 +118,49 @@ All model and training code is included in `train/` under Apache-2.0:
 
 ---
 
+## Native Rust Core & CLI (`rust/`)
+
+Oris Vector now includes a native Rust workspace (`rust/crates/oris-vector-core` + `oris-vector-cli`) that embeds **`inkvec` in-memory**, **`restorer_v2_1.onnx`** via dynamic `onnxruntime`, faithful background preservation (`whiten_paper = false` default), in-memory `resvg` self-SSIM routing, pure-Rust `whole_shapes` fitting, and **Rayon parallel `--bulk` batch processing** — with zero Python runtime or temp files.
+
+### Build & Run (Rust)
+```bash
+cd rust
+cargo build --release --workspace
+
+# Single file
+./target/release/oris-vector-cli ../input.png -o ../output.svg --weights ../checkpoints/restorer-v2/restorer_v2_1.onnx
+
+# Parallel bulk folder processing
+./target/release/oris-vector-cli --bulk ./input_folder -o ./output_svgs --weights ../checkpoints/restorer-v2/restorer_v2_1.onnx
+```
+*(Requires `onnxruntime.dll` / `libonnxruntime.so` next to the binary or via `--ort-dylib` / `ORT_DYLIB_PATH`.)*
+
+### Rust vs Python Validation (30-image stratified check)
+
+| Subset | Python v10.2 (SSIM / geom / nodes) | Rust Release (SSIM / geom / nodes) | Rust `--bulk` Speedup |
+| :--- | :---: | :---: | :---: |
+| `bench_v6 web` (`400px`, `n=12`) | `0.9901` / `0.274 px` / `62.8` | **`0.9904` / `0.265 px` / `60.3`** | **`1.00 s/img` (`1.89×` faster)** |
+| `bench_v6 heavy` (`256px`, `n=12`, `--whiten-paper`) | `0.9766` / `0.451 px` / `69.8` | `0.9759` / `0.448 px` / **`65.8`** | **`0.68 s/img` (`2.31×` faster)** |
+| `bench_type web` (`512px`, `n=6`) | `0.9938` / `0.161 px` / `368.3` | **`0.9942`** / `0.186 px` / **`336.2`** | **`1.74 s/img` (`1.20×` faster)** |
+
+---
+
 ## Smoke Verification
 
 ```bash
+# Python suite
 python tests/smoke_test.py
+
+# Rust suite
+cd rust && cargo test --workspace
 ```
 
 ---
 
 ## Roadmap
 
-Oris Vector is being prepared for full native Rust integration:
-1. **Shared Rust Engine Crate** — Embed `inkvec` natively as a library crate alongside `ort` (`restorer_v2_1.onnx`), the adaptive tile policy, and `whole_shapes` directly in Rust (zero Python runtime).
-2. **Desktop Bulk Vectorizer App** — Open-source cross-platform GUI inspired by VTracer with batch/folder processing powered by the Oris Vector core crate.
+1. **Shared Rust Engine Crate (`oris-vector-core`)** — ✅ **Done** (`rust/crates/oris-vector-core` + `oris-vector-cli`).
+2. **Desktop Bulk Vectorizer App** — Open-source cross-platform native `egui` GUI inspired by VTracer with drag-and-drop preview & parallel bulk folder export powered by `oris-vector-core`.
 3. **TraceDraw Bitmap Tracer Integration** — Upgrade [tracedraw/tracedraw](https://github.com/tracedraw/tracedraw)'s *Trace Bitmap* engine while preserving all editor adjustment controls.
 
 ---
