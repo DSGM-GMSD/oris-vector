@@ -97,8 +97,8 @@ jobs:
             "https://github.com/DSGM-GMSD/oris-vector/releases/download/v0.1.0/restorer_v2_1.onnx"
 
           python - << 'PY'
-          import os, pathlib, shutil, onnxruntime
-          capi = pathlib.Path(onnxruntime.__file__).resolve().parent / "capi"
+          import os, pathlib, shutil, sysconfig
+          capi = pathlib.Path(sysconfig.get_paths()["purelib"]) / "onnxruntime" / "capi"
           stage = pathlib.Path(os.environ["STAGE"])
           os_name = "${{ runner.os }}"
           if os_name == "Windows":
