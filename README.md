@@ -127,10 +127,12 @@ All model and training code is included in `train/` under Apache-2.0:
 
 Oris Vector includes a full native Rust workspace with **zero Python runtime**:
 - **`oris-vector-core`** — Embeds `inkvec` in-memory, `restorer_v2_1.onnx` via dynamic `onnxruntime`, faithful background preservation (`whiten_paper = false` default), in-memory `resvg` self-SSIM routing, and pure-Rust `whole_shapes` primitive fitting.
-- **`oris-vector-app`** — Native cross-platform desktop GUI (`egui` / `eframe`) inspired by VTracer with:
-  - Interactive **Side-by-Side** & **Split-Wipe** comparison slider, zoom/pan, and transparency checkerboard
-  - All tuning sliders (`colors`, `precision`, `min_area`, `merge`, `Quality/Balanced/Fast`, `AI Restorer`, `--whiten-paper` opt-in, `--no-background`, `whole_shapes`, `hypotheses`)
-  - **Drag-and-drop Bulk Queue** for folders/multi-file parallel vectorization with live progress bar, cancel button, and one-click preview
+- **`oris-vector-app`** — Native cross-platform WebView desktop app (`wry` + `tao` + authenticated local Rust backend) with:
+  - **Real live `<svg>` DOM** rendering (infinitely crisp zoom, native path hover highlight `#ffd60a`, hide/show individual shapes to inspect layers underneath)
+  - Interactive **A/B Split comparator**, **synchronized Side-by-Side** view, Full-Canvas focus mode, Light & Dark themes, and transparency checkerboard
+  - **Bezier Curve & Path Inspector** displaying shape bounding boxes, anchors, and cubic control handles
+  - All tuning controls (`colors`, `precision`, `min_area`, `merge`, `Quality/Balanced/Fast`, `AI Restorer`, `--whiten-paper` opt-in, `--no-background`, `whole_shapes`, `editability`, `hypotheses`)
+  - **Drag-and-drop & Clipboard Paste + Parallel Bulk Filmstrip/Export** for folders and multi-file batches with Rayon workers and `--browser` mode fallback
 - **`oris-vector-cli`** — Single-file & Rayon parallel `--bulk` CLI.
 
 ### Build & Run (Rust)

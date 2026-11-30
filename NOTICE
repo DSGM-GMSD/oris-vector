@@ -21,4 +21,10 @@ software:
    from scratch on clean open-licensed SVG/font corpora for Oris Vector.
 
 3. VTracer (https://github.com/visioncortex/vtracer)
-   Licensed under MIT / Apache-2.0, used as an optional fallback tracer.
+   Licensed under MIT / Apache-2.0, used as an optional fallback tracer;
+   Oris Vector's desktop UI UX (live SVG DOM comparator, curve inspector,
+   collapsible sidebar) is inspired by VTracer Desktop (`vtracer.app`).
+
+4. Tauri Commons (`wry` and `tao`, https://github.com/tauri-apps/wry)
+   Copyright The Tauri Programme within The Commons Conservancy
+   Licensed under Apache-2.0 OR MIT, powering the cross-platform native WebView shell.

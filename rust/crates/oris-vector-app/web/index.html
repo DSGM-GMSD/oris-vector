@@ -1,0 +1,293 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Oris Vector</title>
+  <script>window.__ORIS_TOKEN__ = "{{ORIS_TOKEN}}";</script>
+  <link rel="stylesheet" href="/app.css">
+</head>
+<body>
+  <div id="app" class="app-shell">
+    <!-- Top Header Bar -->
+    <header class="topbar">
+      <div class="topbar-left">
+        <div class="brand">
+          <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true">
+            <rect x="2" y="2" width="28" height="28" rx="7" fill="currentColor" opacity="0.12"/>
+            <path d="M9 21 C11 11, 21 11, 23 21" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/>
+            <line x1="9" y1="21" x2="12" y2="10" stroke="#f59e0b" stroke-width="1.6" stroke-dasharray="2 2"/>
+            <line x1="23" y1="21" x2="20" y2="10" stroke="#f59e0b" stroke-width="1.6" stroke-dasharray="2 2"/>
+            <circle cx="9" cy="21" r="2.3" fill="currentColor"/>
+            <circle cx="23" cy="21" r="2.3" fill="currentColor"/>
+            <circle cx="12" cy="10" r="1.9" fill="#f59e0b"/>
+            <circle cx="20" cy="10" r="1.9" fill="#f59e0b"/>
+          </svg>
+          <span class="brand-name">Oris Vector</span>
+        </div>
+        <span id="engine-badge" class="status-pill" title="NAFNetRestorer v2.1 status">Checking engine…</span>
+      </div>
+
+      <div class="topbar-right">
+        <button id="btn-open-files" class="btn btn-primary" title="Open one or more images">Open Image</button>
+        <button id="btn-open-folder" class="btn btn-secondary" title="Load a folder for bulk vectorization">Open Folder</button>
+        <button id="btn-save-svg" class="btn btn-secondary" title="Save active SVG (Ctrl+S)" disabled>Save as SVG</button>
+        <button id="btn-theme" class="btn btn-icon" title="Toggle Light / Dark theme" aria-label="Toggle theme">
+          <svg id="icon-sun" class="icon hidden" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32l1.41 1.41M2 12h2m16 0h2M4.93 19.07l1.41-1.41m11.32-11.32l1.41-1.41"/></svg>
+          <svg id="icon-moon" class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+        </button>
+      </div>
+    </header>
+
+    <!-- Hidden fallback file input for browser mode -->
+    <input id="fallback-file-input" type="file" multiple accept="image/png,image/jpeg,image/webp,image/bmp,image/gif" hidden>
+
+    <!-- Main Workspace -->
+    <div id="workspace" class="workspace">
+      <!-- Left Column: Canvas Comparator + Bottom Filmstrip/Bulk -->
+      <main class="main-stage">
+        <section class="canvas-card">
+          <div class="canvas-header">
+            <div class="canvas-title-group">
+              <span id="active-filename" class="active-filename">No image loaded</span>
+              <span id="route-badge" class="route-badge hidden">Direct</span>
+            </div>
+
+            <div class="view-tabs" role="tablist" aria-label="Comparison view">
+              <button class="view-tab active" data-view="split" title="Draggable A/B split comparator">Split</button>
+              <button class="view-tab" data-view="sidebyside" title="Synchronized side-by-side comparison">Side-by-Side</button>
+              <button class="view-tab" data-view="svg" title="Live SVG only">SVG</button>
+              <button class="view-tab" data-view="original" title="Original bitmap only">Original</button>
+            </div>
+
+            <div class="canvas-meta-group">
+              <span id="canvas-meta" class="canvas-meta">—</span>
+              <button id="btn-focus" class="btn btn-icon-sm" title="Focused Full-Canvas View (F)" aria-label="Toggle full canvas">
+                <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/></svg>
+              </button>
+            </div>
+          </div>
+
+          <div id="trace-progress" class="trace-progress hidden">
+            <div class="trace-progress-bar"></div>
+          </div>
+
+          <div id="viewport" class="viewport mode-split" tabindex="0">
+            <!-- Checkerboard / background layer -->
+            <div id="drop-overlay" class="drop-overlay hidden">
+              <div class="drop-box">
+                <div class="drop-title">Drop images or folders to vectorize</div>
+                <div class="drop-sub">PNG, JPEG, WebP, BMP, GIF — single file or bulk batch</div>
+              </div>
+            </div>
+
+            <div id="empty-state" class="empty-state hidden">
+              <p>Drag &amp; drop images or folders here, paste with <kbd>Ctrl+V</kbd>, or</p>
+              <button id="btn-empty-open" class="btn btn-primary">Select Image</button>
+            </div>
+
+            <!-- Primary Pane (Live SVG in Split / Side-by-Side / SVG; Raster in Original) -->
+            <div id="pane-primary" class="pane pane-primary">
+              <div id="world-svg" class="stage-world">
+                <div id="svg-host" class="svg-host"></div>
+                <svg id="inspector-overlay" class="inspector-overlay" xmlns="http://www.w3.org/2000/svg"></svg>
+              </div>
+              <div class="pane-label pane-label-svg">SVG</div>
+            </div>
+
+            <!-- Secondary Pane (Original Bitmap overlay clipped at split%, or right half in Side-by-Side) -->
+            <div id="pane-secondary" class="pane pane-secondary">
+              <div id="world-raster" class="stage-world">
+                <img id="source-img" class="source-img" alt="Original raster" draggable="false">
+              </div>
+              <div class="pane-label pane-label-orig">Original</div>
+            </div>
+
+            <!-- Draggable Split Divider -->
+            <div id="split-divider" class="split-divider" title="Drag to compare SVG vs Original (Double-click to reset)">
+              <div class="split-handle" role="slider" aria-label="Split comparison">
+                <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2"><path d="M7 6l-4 4 4 4M13 6l4 4-4 4"/></svg>
+              </div>
+            </div>
+
+            <!-- Selected Shape Floating Chip -->
+            <div id="inspector-chip" class="inspector-chip hidden">
+              <div class="chip-row">
+                <span id="chip-tag" class="chip-tag">&lt;path&gt;</span>
+                <span id="chip-swatch" class="chip-swatch"></span>
+                <span id="chip-color" class="chip-mono">#000000</span>
+                <span id="chip-nodes" class="chip-dim">0 nodes</span>
+              </div>
+              <div class="chip-actions">
+                <button id="btn-toggle-shape" class="btn-chip">Hide</button>
+                <button id="btn-clear-shape" class="btn-chip">Done</button>
+              </div>
+            </div>
+
+            <!-- Floating Bottom-Right Viewport Controls (VTracer Desktop layout) -->
+            <div class="canvas-tools">
+              <button id="btn-inspector" class="tool-btn" title="Curve & Path Inspector (I)">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 3l14 9-6 1.5L10.5 20z"/></svg>
+              </button>
+              <div class="tool-group">
+                <button id="btn-zoom-in" class="tool-btn" title="Zoom In (+)">+</button>
+                <button id="btn-zoom-out" class="tool-btn" title="Zoom Out (-)">&minus;</button>
+                <button id="btn-zoom-100" class="tool-btn tool-btn-text" title="Actual Size 1:1 (1)">1:1</button>
+                <button id="btn-zoom-fit" class="tool-btn" title="Fit to View (0)">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/></svg>
+                </button>
+              </div>
+            </div>
+
+            <div id="zoom-readout" class="zoom-readout">100%</div>
+          </div>
+        </section>
+
+        <!-- Bottom Filmstrip + Bulk Queue Bar -->
+        <section class="filmstrip-bar">
+          <div class="filmstrip-controls">
+            <div class="bulk-summary">
+              <span id="queue-count" class="queue-count">0 items</span>
+              <span id="bulk-status-text" class="bulk-status-text"></span>
+            </div>
+            <div class="bulk-actions">
+              <button id="btn-bulk-trace" class="btn btn-sm btn-primary" title="Vectorize all queued images in parallel with Rayon">Trace All</button>
+              <button id="btn-bulk-stop" class="btn btn-sm btn-danger hidden">Stop</button>
+              <button id="btn-bulk-export" class="btn btn-sm btn-secondary" title="Save all traced SVGs to a folder" disabled>Export All SVGs…</button>
+              <button id="btn-queue-clear" class="btn btn-sm btn-ghost" title="Reset queue to sample presets">Reset</button>
+            </div>
+          </div>
+          <div id="filmstrip-list" class="filmstrip-list"></div>
+        </section>
+      </main>
+
+      <!-- Right Settings Sidebar -->
+      <aside id="sidebar" class="sidebar">
+        <div class="sidebar-scroll">
+          <!-- Engine & Restoration -->
+          <details class="panel-group" open>
+            <summary class="panel-title">Engine &amp; Restoration</summary>
+            <div class="panel-body">
+              <div class="segmented" data-opt="mode">
+                <button type="button" data-val="fast">Fast</button>
+                <button type="button" data-val="balanced">Balanced</button>
+                <button type="button" data-val="quality" class="active">Quality</button>
+              </div>
+
+              <label class="toggle-row" title="Run NAFNetRestorer v2.1 (6.88M ONNX) on degraded or lossy images">
+                <span>AI Restorer (NAFNet v2.1)</span>
+                <input id="opt-restore" type="checkbox" checked>
+              </label>
+
+              <label class="toggle-row" title="Clean off-white scanned paper background to pure white (off by default to preserve original colors)">
+                <span>Whiten Scan Paper</span>
+                <input id="opt-whiten-paper" type="checkbox">
+              </label>
+
+              <label class="toggle-row" title="Fit crisp analytic circles, ellipses, and stroked frames where MDL improves fidelity">
+                <span>Fit Geometric Primitives</span>
+                <input id="opt-whole-shapes" type="checkbox" checked>
+              </label>
+            </div>
+          </details>
+
+          <!-- Color & Background -->
+          <details class="panel-group" open>
+            <summary class="panel-title">Color &amp; Background</summary>
+            <div class="panel-body">
+              <div class="segmented" data-opt="monochrome">
+                <button type="button" data-val="true">B/W</button>
+                <button type="button" data-val="false" class="active">Color</button>
+              </div>
+
+              <label class="toggle-row" title="Strip outer border background color to make SVG transparent">
+                <span>Remove Background</span>
+                <input id="opt-no-background" type="checkbox">
+              </label>
+
+              <div class="slider-block">
+                <div class="slider-header">
+                  <span title="Maximum palette colors (0 = Auto)">Max Colors</span>
+                  <span id="val-colors" class="slider-val">Auto</span>
+                </div>
+                <input id="opt-colors" class="slider" type="range" min="0" max="64" step="1" value="0">
+              </div>
+
+              <div class="slider-block">
+                <div class="slider-header">
+                  <span title="Perceptual Delta-E threshold for merging close colors (0 = Auto)">Color Merge</span>
+                  <span id="val-merge" class="slider-val">Auto</span>
+                </div>
+                <input id="opt-merge" class="slider" type="range" min="0" max="30" step="1" value="0">
+              </div>
+            </div>
+          </details>
+
+          <!-- Detail & Curves -->
+          <details class="panel-group" open>
+            <summary class="panel-title">Detail &amp; Curves</summary>
+            <div class="panel-body">
+              <div class="slider-block">
+                <div class="slider-header">
+                  <span title="Curve fitting precision multiplier (0 = Auto)">Detail / Precision</span>
+                  <span id="val-precision" class="slider-val">Auto</span>
+                </div>
+                <input id="opt-precision" class="slider" type="range" min="0" max="10" step="0.5" value="0">
+              </div>
+
+              <div class="slider-block">
+                <div class="slider-header">
+                  <span title="Discard patches smaller than this pixel area (0 = Auto)">Filter Speckle</span>
+                  <span id="val-min-area" class="slider-val">Auto</span>
+                </div>
+                <input id="opt-min-area" class="slider" type="range" min="0" max="64" step="1" value="0">
+              </div>
+
+              <div class="field-label">Editability</div>
+              <div class="segmented" data-opt="editability">
+                <button type="button" data-val="auto" class="active">Auto</button>
+                <button type="button" data-val="false">Off</button>
+                <button type="button" data-val="true">On</button>
+              </div>
+            </div>
+          </details>
+
+          <!-- Advanced -->
+          <details class="panel-group">
+            <summary class="panel-title">Advanced</summary>
+            <div class="panel-body">
+              <label class="toggle-row" title="Harmonize subtle color shifts across overlapping shapes">
+                <span>Harmonize Colors</span>
+                <input id="opt-harmonize" type="checkbox" checked>
+              </label>
+
+              <label class="toggle-row" title="Detect constant-width strokes & outlines">
+                <span>Detect Strokes</span>
+                <input id="opt-detect-strokes" type="checkbox" checked>
+              </label>
+
+              <label class="toggle-row" title="Try multiple quantization hypotheses (slower)">
+                <span>Multi-Hypothesis</span>
+                <input id="opt-hypotheses" type="checkbox">
+              </label>
+
+              <div class="slider-block">
+                <div class="slider-header">
+                  <span title="Optional downscale cap before tracing (0 = Original)">Max Dimension</span>
+                  <span id="val-max-dim" class="slider-val">Original</span>
+                </div>
+                <input id="opt-max-dim" class="slider" type="range" min="0" max="2048" step="128" value="0">
+              </div>
+
+              <button id="btn-reset-opts" class="btn btn-secondary btn-full">Reset Defaults</button>
+            </div>
+          </details>
+        </div>
+      </aside>
+    </div>
+
+    <div id="toast" class="toast hidden"></div>
+  </div>
+  <script src="/app.js"></script>
+</body>
+</html>
