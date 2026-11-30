@@ -87,18 +87,42 @@ def test_pipeline_cli() -> None:
         m1 = run_v2(p_clean, out_clean)
         assert out_clean.exists() and "<svg" in out_clean.read_text(encoding="utf-8")
 
-        # Degraded JPEG + tinted paper + blur
-        dirty = Image.new("RGB", (256, 256), (235, 238, 240))
+        # Degraded JPEG on pastel-teal background with white interior hole:
+        # default whiten_paper=False preserves background color; whiten_paper=True whitens it.
+        import numpy as np
+        from degrade.rasterize import rasterize_svg
+        from score.compare import composite_on_bg
+
+        bg_col = (205, 232, 228)
+        dirty = Image.new("RGB", (256, 256), bg_col)
         d2 = ImageDraw.Draw(dirty)
         d2.rounded_rectangle([40, 40, 216, 216], radius=32, fill=(30, 34, 42))
-        d2.rectangle([88, 88, 168, 168], fill=(235, 238, 240))
-        dirty = dirty.filter(ImageFilter.GaussianBlur(1.8))
+        d2.ellipse([92, 92, 164, 164], fill=(255, 255, 255))
+        dirty = dirty.filter(ImageFilter.GaussianBlur(1.6))
         p_dirty = tdp / "dirty.jpg"
         dirty.save(p_dirty, quality=72)
-        out_dirty = tdp / "dirty.svg"
-        m2 = run_v2(p_dirty, out_dirty)
+
+        out_dirty = tdp / "dirty_preserve.svg"
+        m2 = run_v2(p_dirty, out_dirty, whiten_paper=False)
         assert out_dirty.exists() and "<svg" in out_dirty.read_text(encoding="utf-8")
-        print(f"[OK] end-to-end CLI: clean={m1['route']} ({m1['elapsed_sec']}s), dirty={m2['route']} ({m2['elapsed_sec']}s)")
+        r_keep = np.asarray(composite_on_bg(rasterize_svg(out_dirty, 256)).convert("RGB"))
+        corner_keep = np.median(r_keep[:20, :20].reshape(-1, 3), axis=0)
+        center_keep = np.median(r_keep[116:140, 116:140].reshape(-1, 3), axis=0)
+        assert np.max(np.abs(corner_keep - np.array(bg_col))) <= 12, f"background not preserved: {corner_keep}"
+        assert center_keep.min() >= 240, f"interior white degraded: {center_keep}"
+
+        out_white = tdp / "dirty_whiten.svg"
+        m3 = run_v2(p_dirty, out_white, whiten_paper=True)
+        assert out_white.exists() and "<svg" in out_white.read_text(encoding="utf-8")
+        r_white = np.asarray(composite_on_bg(rasterize_svg(out_white, 256)).convert("RGB"))
+        corner_white = np.median(r_white[:20, :20].reshape(-1, 3), axis=0)
+        assert corner_white.min() >= 245, f"expected whitened background with --whiten-paper: {corner_white}"
+
+        print(
+            f"[OK] end-to-end CLI: clean={m1['route']} ({m1['elapsed_sec']}s), "
+            f"preserve_bg={m2['route']} corner={corner_keep.round(0).tolist()}, "
+            f"whiten_paper={m3['route']} corner={corner_white.round(0).tolist()}"
+        )
 
 
 if __name__ == "__main__":

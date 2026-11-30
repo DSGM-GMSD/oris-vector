@@ -46,6 +46,11 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--sr", action="store_true", help="4x super-resolution pre-pass (when SR model is installed)")
     p.add_argument("--refine", action="store_true", help="Differentiable polish pass on Tier 3 colorful outputs")
     p.add_argument("--no-restore", action="store_true", help="Skip NAFNetRestorer pre-pass")
+    p.add_argument(
+        "--whiten-paper",
+        action="store_true",
+        help="Whiten uniform aged/tinted scan paper backgrounds to pure white (off by default; preserves original background color)",
+    )
     p.add_argument("--download-weights", action="store_true", help="Download restorer_v2_1.onnx from GitHub Releases and exit")
     args = p.parse_args(argv)
 
@@ -96,6 +101,7 @@ def main(argv: list[str] | None = None) -> None:
         restore=False if args.no_restore else None,
         sketch=args.sketch,
         sketch_strokes=args.sketch_strokes,
+        whiten_paper=args.whiten_paper,
         inkvec_extra=tuple(extra),
     )
     if args.meta_out:

@@ -153,6 +153,7 @@ def run_v2(
     sr: bool | None = None,
     sketch: bool = False,
     sketch_strokes: bool = False,
+    whiten_paper: bool = False,
     inkvec_extra: tuple[str, ...] = (),
 ) -> dict[str, Any]:
     from refine.content_route import content_route
@@ -214,7 +215,7 @@ def run_v2(
         from refine.restorer import available as _rs_ok, restore_png
 
         if _rs_ok():
-            dirty = restore_png(dirty, Path(flat_dir.name) / "restored.png")
+            dirty = restore_png(dirty, Path(flat_dir.name) / "restored.png", whiten_paper=whiten_paper)
             restored = True
     dec = content_route(dirty)
     is_mono_post_restore = restored and MONO_POST_RESTORE_SP and (
@@ -226,7 +227,7 @@ def run_v2(
     if restored and (clean_route if clean_route is not None else CLEAN_ROUTE):
         from refine.inkvec_trace import try_restored_direct
 
-        rd = try_restored_direct(dirty, orig_es, Path(flat_dir.name), extra_args=inkvec_extra)
+        rd = try_restored_direct(dirty, orig_es, Path(flat_dir.name), whiten_paper=whiten_paper, extra_args=inkvec_extra)
         if rd is not None:
             svg, ws = _apply_whole_shapes(rd[0])
             flat_dir.cleanup()

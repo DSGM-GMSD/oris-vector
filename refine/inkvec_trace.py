@@ -310,16 +310,15 @@ def try_restored_direct(
     orig_edge_spread: float,
     work: Path,
     *,
+    whiten_paper: bool = False,
     extra_args: Sequence[str] = (),
 ) -> tuple[str, dict[str, Any]] | None:
     """Tier 2: Direct Inkvec Quality (--lossy on) after restorer on crisp/recovered inputs.
 
     Skips subpixel_trace's MedianFilter/interior-dilation so fine typography, thin
     outlines (e.g. 736 px logos) and smooth gradients survive intact.
-    With NAFNetRestorer v2 (which genuinely deblurs and whitens tinted paper), even
-    heavily blurred inputs whose restored edge_spread drops below 2.6 and achieve
-    self_ssim >= 0.92 qualify safely; remaining blurry or tinted-paper inputs stay
-    on Tier 3 (subpixel_trace).
+    When whiten_paper=True, tinted-paper inputs (bg_lum 200..250) defer to Tier 3's
+    paper whitener; otherwise crisp colored/grey backgrounds trace directly in Tier 2.
     """
     if not available():
         return None
@@ -327,11 +326,12 @@ def try_restored_direct(
         from refine.subpixel_trace import edge_spread
 
         im = Image.open(restored_png).convert("RGB")
-        arr = np.asarray(im, dtype=np.float32)
-        border = np.concatenate([arr[0], arr[-1], arr[:, 0], arr[:, -1]])
-        bg_lum = float(np.median(border, axis=0).mean())
-        if 200.0 <= bg_lum <= 250.0:  # tinted paper needs subpixel_trace's paper whitening
-            return None
+        if whiten_paper:
+            arr = np.asarray(im, dtype=np.float32)
+            border = np.concatenate([arr[0], arr[-1], arr[:, 0], arr[:, -1]])
+            bg_lum = float(np.median(border, axis=0).mean())
+            if 200.0 <= bg_lum <= 250.0:  # tinted paper needs subpixel_trace's paper whitening
+                return None
         es = edge_spread(im)
         if orig_edge_spread < 3.5:
             if es >= 3.0:

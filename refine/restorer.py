@@ -152,7 +152,45 @@ def _axis_w(start: int, n: int, tile: int) -> np.ndarray:
     return w
 
 
-def restore_array(rgb01: np.ndarray, batch: int = 1) -> np.ndarray:  # the export fixes batch = 1
+def _preserve_background(inp01: np.ndarray, out01: np.ndarray) -> np.ndarray:
+    """Restore uniform non-white backgrounds when the neural restorer bleached them.
+
+    By default, Oris Vector preserves the input's background color faithfully instead of
+    forcing tinted/colored grounds to white (use whiten_paper=True for aged paper scans).
+    """
+    from scipy import ndimage as ndi
+
+    border_in = np.concatenate([inp01[0], inp01[-1], inp01[:, 0], inp01[:, -1]], axis=0)
+    border_out = np.concatenate([out01[0], out01[-1], out01[:, 0], out01[:, -1]], axis=0)
+    bg_in = np.median(border_in, axis=0)
+    bg_out = np.median(border_out, axis=0)
+    mad_in = float(np.median(np.abs(border_in - bg_in)))
+    if mad_in > 0.04 or float(bg_out.min()) < 0.95 or float(np.max(bg_out - bg_in)) < 0.03:
+        return out01
+
+    near_white_out = out01.min(axis=2) >= 0.90
+    dist_bg = np.max(np.abs(inp01 - bg_in), axis=2)
+    dist_wh = np.max(np.abs(1.0 - inp01), axis=2)
+    seed = near_white_out & (dist_bg <= 0.16) & (dist_bg < dist_wh * 0.85)
+    lbl, n = ndi.label(seed)
+    if n == 0:
+        return out01
+    edge_lbls = set(np.unique(np.concatenate([lbl[0], lbl[-1], lbl[:, 0], lbl[:, -1]]))) - {0}
+    if not edge_lbls:
+        return out01
+
+    zone = ndi.binary_dilation(seed, iterations=2)
+    bg_rgb = bg_in[None, None, :]
+    tinted = np.where(seed[..., None] & (out01.min(axis=2, keepdims=True) >= 0.97), bg_rgb, out01 * bg_rgb)
+    return np.clip(np.where(zone[..., None], tinted, out01), 0.0, 1.0).astype(np.float32)
+
+
+def restore_array(
+    rgb01: np.ndarray,
+    batch: int = 1,
+    *,
+    whiten_paper: bool = False,
+) -> np.ndarray:  # the export fixes batch = 1
     """float32 HxWx3 in [0,1] -> same shape, restored."""
     h, w, _ = rgb01.shape
     tile = _pick_tile(h, w)
@@ -173,19 +211,21 @@ def restore_array(rgb01: np.ndarray, batch: int = 1) -> np.ndarray:  # the expor
             acc[y:y + tile_h, x0:x0 + tile_w] += o.transpose(1, 2, 0) * t
             wsum[y:y + tile_h, x0:x0 + tile_w] += t
     out = (acc / np.maximum(wsum, 1e-6))[:h, :w]
+    if not whiten_paper:
+        out = _preserve_background(rgb01, out)
     out = np.round(np.clip(out, 0, 1) * 255) / 255
     hi = (out >= 1 - SNAP).all(-1, keepdims=True)
     lo = (out <= SNAP).all(-1, keepdims=True)
     return np.where(hi, 1.0, np.where(lo, 0.0, out)).astype(np.float32)
 
 
-def restore_image(img: Image.Image) -> Image.Image:
+def restore_image(img: Image.Image, *, whiten_paper: bool = False) -> Image.Image:
     from score.compare import composite_on_bg
 
     rgb = np.asarray(composite_on_bg(img).convert("RGB"), dtype=np.float32) / 255.0
-    return Image.fromarray((restore_array(rgb) * 255 + 0.5).astype(np.uint8))
+    return Image.fromarray((restore_array(rgb, whiten_paper=whiten_paper) * 255 + 0.5).astype(np.uint8))
 
 
-def restore_png(src: Path, dst: Path) -> Path:
-    restore_image(Image.open(src)).save(dst)
+def restore_png(src: Path, dst: Path, *, whiten_paper: bool = False) -> Path:
+    restore_image(Image.open(src), whiten_paper=whiten_paper).save(dst)
     return dst

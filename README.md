@@ -2,7 +2,7 @@
 
 **Oris Vector** is an open-source, high-precision raster-to-SVG vectorization engine built on [Inkvec](https://github.com/logolabs/inkvec) (Apache-2.0) and powered by a custom **6.9M-parameter `NAFNetRestorer` (`restorer_v2_1.onnx`)**, a 3-tier pixel router, and whole-shape geometric primitive fitting.
 
-Designed to turn **both clean exports and real-world degraded rasters** (heavy Gaussian blur, tinted/aged paper, JPEG compression ringing, downscaled UI assets, typography, and smooth gradients) into compact, editable SVGs.
+Our goal is to **vectorize bitmaps the way a human designer would**: producing clean, faithful, minimal vector geometry with accurate colors and original backgrounds preserved — whether the source is a crisp high-resolution export or a degraded web JPEG, blurred icon, downscaled UI asset, or compressed typography.
 
 ---
 
@@ -48,12 +48,12 @@ Oris Vector uses a **3-tier pixel-only router** (`refine/run_v2.py`) so clean fi
    Sharp lossless PNGs (including native 32-bit alpha & `<linearGradient>`/`<radialGradient>` artwork) trace directly through `Inkvec` and pass a strict self-SSIM gate.
 2. **Pre-pass — `NAFNetRestorer v2.1` (`refine/restorer.py`, `27.75 MB` ONNX):**
    - ONNX-safe & DirectML-safe `NAFNetRestorer(width=48)` (`6,884,787` params, `GroupNorm(1, C)`, linear residual head — no `Sigmoid` saturation).
-   - Trained from scratch on `8,636` open-licensed clean icons, emojis (incl. gradients), synthetic typography (18 Google Fonts), and procedural shapes under five degradation curricula (`heavy_blur_tinted`, `type_heavy`, `small_downscale`, `web_jpeg`, `clean_identity`).
+   - Removes Gaussian blur, JPEG ringing, and downscale aliasing **while faithfully preserving original background colors by default** (`whiten_paper=False`; opt-in via `--whiten-paper` when cleaning photographed/aged paper scans).
    - Adaptive CPU tiling (`256 / 512 / 384 / 512`) eliminates redundant 4-tile overlap on `257–512 px` rasters.
 3. **Tier 2 — Restored Direct Inkvec (`try_restored_direct`):**
-   If the restored raster reaches crisp edge spread (`< 2.6`) on clean white background and high self-fidelity, it goes directly to Inkvec Quality mode (preserving thin outlines, typography, and gradients while skipping `--editability` superlinear overhead on `>300 px` complex scenes).
+   If the restored raster reaches crisp edge spread (`< 2.6`) and high self-fidelity, it goes directly to Inkvec Quality mode (preserving thin outlines, typography, smooth gradients, and faithful colored grounds while skipping `--editability` superlinear overhead on `>300 px` complex scenes).
 4. **Tier 3 — Sub-pixel Coverage Fallback (`refine/subpixel_trace.py`):**
-   Handles residual extreme blur or tinted paper via K-means palette extraction, anti-edge-spill ink assignment, and `2×` smooth coverage tracing.
+   Handles extreme blur or explicit `--whiten-paper` paper-whitening scans via K-means palette extraction, anti-edge-spill ink assignment, and `2×` smooth coverage tracing.
 5. **Post-pass — Geometric Primitives (`refine/whole_shapes.py`):**
    MDL-gated replacement of polygonal/bezier approximations with analytic `<rect>`, `<circle>`, **rotated `<ellipse>`** (normalized algebraic fit + exact Newton distance check), **concentric stroked frames** (`<rect [rx] fill="none" stroke=...>` / `<circle>`), regular polygons, and stars.
 
@@ -103,6 +103,7 @@ python oris_vector.py artwork.png -o artwork.svg --meta-out meta.json
 - `--use-symbols` — Deduplicate repeated harmonized shapes into `<defs>/<use>`
 - `--monochrome` / `--bilevel` — Black ink artwork or two-tone scan/stamp modes
 - `--editability` — Force Inkvec `--editability` even on `>300 px` inputs
+- `--whiten-paper` — Whiten uniform aged/tinted scan paper backgrounds to `#ffffff` (off by default; preserves original background color)
 - `--sketch` / `--sketch-strokes` — Illumination-normalized scan/sketch vectorization
 - `--no-restore` — Bypass `NAFNetRestorer` pre-pass
 

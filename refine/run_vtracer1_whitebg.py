@@ -32,7 +32,10 @@ _cargo = Path.home() / ".cargo" / "bin"
 if _cargo.is_dir():
     os.environ["PATH"] = str(_cargo) + os.pathsep + os.environ.get("PATH", "")
 
-from refine.run import select_subset  # noqa: E402
+try:
+    from refine.run import select_subset  # noqa: E402
+except ImportError:
+    select_subset = None  # type: ignore[assignment]
 from refine.snap import rasterize_svg_text  # noqa: E402
 from score.compare import (  # noqa: E402
     composite_on_bg,
