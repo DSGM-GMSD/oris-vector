@@ -1,14 +1,13 @@
 use crate::samples::build_default_samples;
+use image::imageops::FilterType;
 use oris_vector_core::{collect_supported_images, OrisEngine, OrisOptions, VectorizeResult};
 use rayon::prelude::*;
-use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "kind", content = "message", rename_all = "lowercase")]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ItemStatus {
     Pending,
     Tracing,
@@ -16,10 +15,8 @@ pub enum ItemStatus {
     Error(String),
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug)]
 pub struct TraceMeta {
-    pub width: u32,
-    pub height: u32,
     pub route: String,
     pub restored: bool,
     pub upscaled: bool,
@@ -35,31 +32,28 @@ pub struct TraceMeta {
 pub struct QueueItem {
     pub id: u64,
     pub name: String,
-    pub bytes: Vec<u8>,
-    pub mime: &'static str,
+    pub bytes: Arc<Vec<u8>>,
+    pub thumb: Arc<image::RgbaImage>,
     pub width: u32,
     pub height: u32,
-    pub byte_len: usize,
     pub is_sample: bool,
-    pub svg: Option<String>,
+    pub svg: Option<Arc<String>>,
     pub meta: Option<TraceMeta>,
     pub status: ItemStatus,
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug)]
 pub struct ItemSummary {
     pub id: u64,
     pub name: String,
     pub width: u32,
     pub height: u32,
-    pub byte_len: usize,
-    pub is_sample: bool,
     pub status: ItemStatus,
     pub meta: Option<TraceMeta>,
     pub has_svg: bool,
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug)]
 pub struct BulkState {
     pub running: bool,
     pub done: usize,
@@ -67,83 +61,44 @@ pub struct BulkState {
     pub last_export_dir: Option<String>,
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug)]
 pub struct StatusResponse {
-    pub version: &'static str,
-    pub restorer_available: bool,
-    pub weights_path: Option<String>,
-    pub upscaler_available: bool,
-    pub upscaler_weights_path: Option<String>,
     pub items: Vec<ItemSummary>,
     pub bulk: BulkState,
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug)]
 pub struct TraceResponse {
-    pub id: u64,
-    pub svg: String,
-    pub meta: TraceMeta,
-    pub superseded: bool,
+    pub svg: Arc<String>,
 }
-
-pub enum DialogKind {
-    PickFiles,
-    PickFolder,
-    SaveSvg { default_name: String },
-}
-
-pub enum DialogResult {
-    Files(Vec<PathBuf>),
-    Folder(Option<PathBuf>),
-    Save(Option<PathBuf>),
-}
-
-pub type DialogHandler = Arc<dyn Fn(DialogKind) -> DialogResult + Send + Sync>;
 
 pub struct AppState {
     pub engine: Arc<OrisEngine>,
-    pub token: String,
     items: Mutex<Vec<QueueItem>>,
     next_id: AtomicU64,
-    active_single_gen: AtomicU64,
     bulk_running: AtomicBool,
     bulk_cancel: AtomicBool,
     bulk_done: AtomicUsize,
     bulk_total: AtomicUsize,
     bulk_last_export_dir: Mutex<Option<String>>,
-    dialog_handler: Mutex<Option<DialogHandler>>,
 }
 
 impl AppState {
     pub fn new(engine: Arc<OrisEngine>, load_samples: bool) -> Arc<Self> {
         let state = Arc::new(Self {
             engine,
-            token: generate_session_token(),
             items: Mutex::new(Vec::new()),
             next_id: AtomicU64::new(1),
-            active_single_gen: AtomicU64::new(0),
             bulk_running: AtomicBool::new(false),
             bulk_cancel: AtomicBool::new(false),
             bulk_done: AtomicUsize::new(0),
             bulk_total: AtomicUsize::new(0),
             bulk_last_export_dir: Mutex::new(None),
-            dialog_handler: Mutex::new(None),
         });
         if load_samples {
             state.load_default_samples();
         }
         state
-    }
-
-    pub fn set_dialog_handler(&self, handler: DialogHandler) {
-        *self.dialog_handler.lock().unwrap() = Some(handler);
-    }
-
-    pub fn run_dialog(&self, kind: DialogKind) -> DialogResult {
-        if let Some(handler) = self.dialog_handler.lock().unwrap().as_ref().cloned() {
-            return handler(kind);
-        }
-        run_rfd_direct(kind)
     }
 
     pub fn load_default_samples(&self) {
@@ -162,12 +117,11 @@ impl AppState {
         bytes: Vec<u8>,
         is_sample: bool,
     ) -> Result<ItemSummary, String> {
-        let fmt = image::guess_format(&bytes).ok();
-        let dims = image::load_from_memory(&bytes)
+        let decoded = image::load_from_memory(&bytes)
             .map_err(|e| format!("Could not decode '{name}': {e}"))?;
-        let (width, height) = (dims.width(), dims.height());
-        let mime = mime_for(fmt, &name);
-        let byte_len = bytes.len();
+        let (width, height) = (decoded.width(), decoded.height());
+        let thumb = Arc::new(make_thumbnail(&decoded, THUMB_SIDE));
+        drop(decoded);
 
         let mut guard = self.items.lock().unwrap();
         if !is_sample && !guard.is_empty() && guard.iter().all(|it| it.is_sample) {
@@ -178,11 +132,10 @@ impl AppState {
         let item = QueueItem {
             id,
             name,
-            bytes,
-            mime,
+            bytes: Arc::new(bytes),
+            thumb,
             width,
             height,
-            byte_len,
             is_sample,
             svg: None,
             meta: None,
@@ -218,17 +171,6 @@ impl AppState {
             guard.iter().map(QueueItem::summary).collect()
         };
         StatusResponse {
-            version: env!("CARGO_PKG_VERSION"),
-            restorer_available: self.engine.weights_path().is_some(),
-            weights_path: self
-                .engine
-                .weights_path()
-                .map(|p| p.to_string_lossy().into_owned()),
-            upscaler_available: self.engine.upscaler_weights_path().is_some(),
-            upscaler_weights_path: self
-                .engine
-                .upscaler_weights_path()
-                .map(|p| p.to_string_lossy().into_owned()),
             items,
             bulk: BulkState {
                 running: self.bulk_running.load(Ordering::Relaxed),
@@ -239,15 +181,28 @@ impl AppState {
         }
     }
 
-    pub fn get_image(&self, id: u64) -> Option<(Vec<u8>, &'static str)> {
+    pub fn get_image_bytes(&self, id: u64) -> Option<Arc<Vec<u8>>> {
         let guard = self.items.lock().unwrap();
         guard
             .iter()
             .find(|it| it.id == id)
-            .map(|it| (it.bytes.clone(), it.mime))
+            .map(|it| Arc::clone(&it.bytes))
     }
 
-    pub fn get_svg(&self, id: u64) -> Option<(String, String)> {
+    pub fn get_thumbnail(&self, id: u64) -> Option<Arc<image::RgbaImage>> {
+        let guard = self.items.lock().unwrap();
+        guard
+            .iter()
+            .find(|it| it.id == id)
+            .map(|it| Arc::clone(&it.thumb))
+    }
+
+    pub fn summary(&self, id: u64) -> Option<ItemSummary> {
+        let guard = self.items.lock().unwrap();
+        guard.iter().find(|it| it.id == id).map(QueueItem::summary)
+    }
+
+    pub fn get_svg(&self, id: u64) -> Option<(String, Arc<String>)> {
         let guard = self.items.lock().unwrap();
         guard
             .iter()
@@ -286,8 +241,14 @@ impl AppState {
         }
     }
 
+    pub fn mark_tracing(&self, id: u64) {
+        let mut guard = self.items.lock().unwrap();
+        if let Some(item) = guard.iter_mut().find(|it| it.id == id) {
+            item.status = ItemStatus::Tracing;
+        }
+    }
+
     pub fn trace_item_single(&self, id: u64, opts: &OrisOptions) -> Result<TraceResponse, String> {
-        let gen = self.active_single_gen.fetch_add(1, Ordering::SeqCst) + 1;
         let (bytes, ext) = {
             let mut guard = self.items.lock().unwrap();
             let Some(item) = guard.iter_mut().find(|it| it.id == id) else {
@@ -298,27 +259,22 @@ impl AppState {
                 .extension()
                 .and_then(|s| s.to_str())
                 .map(str::to_string);
-            (item.bytes.clone(), ext)
+            (Arc::clone(&item.bytes), ext)
         };
 
         let result = self.engine.vectorize_bytes(&bytes, ext.as_deref(), opts);
-        let superseded = self.active_single_gen.load(Ordering::SeqCst) != gen;
 
         match result {
             Ok(vr) => {
                 let meta = meta_from_result(&vr);
+                let svg = Arc::new(vr.svg);
                 let mut guard = self.items.lock().unwrap();
                 if let Some(item) = guard.iter_mut().find(|it| it.id == id) {
-                    item.svg = Some(vr.svg.clone());
-                    item.meta = Some(meta.clone());
+                    item.svg = Some(Arc::clone(&svg));
+                    item.meta = Some(meta);
                     item.status = ItemStatus::Done;
                 }
-                Ok(TraceResponse {
-                    id,
-                    svg: vr.svg,
-                    meta,
-                    superseded,
-                })
+                Ok(TraceResponse { svg })
             }
             Err(e) => {
                 let msg = e.to_string();
@@ -340,14 +296,14 @@ impl AppState {
             return Err("Bulk job is already running".into());
         }
 
-        let work: Vec<(u64, String, Vec<u8>)> = {
+        let work: Vec<(u64, String, Arc<Vec<u8>>)> = {
             let mut guard = self.items.lock().unwrap();
             for item in guard.iter_mut() {
                 item.status = ItemStatus::Pending;
             }
             guard
                 .iter()
-                .map(|it| (it.id, it.name.clone(), it.bytes.clone()))
+                .map(|it| (it.id, it.name.clone(), Arc::clone(&it.bytes)))
                 .collect()
         };
 
@@ -360,8 +316,9 @@ impl AppState {
         self.bulk_cancel.store(false, Ordering::SeqCst);
         self.bulk_done.store(0, Ordering::SeqCst);
         self.bulk_total.store(total, Ordering::SeqCst);
-        *self.bulk_last_export_dir.lock().unwrap() =
-            export_dir.as_ref().map(|p| p.to_string_lossy().into_owned());
+        *self.bulk_last_export_dir.lock().unwrap() = export_dir
+            .as_ref()
+            .map(|p| p.to_string_lossy().into_owned());
 
         let state = Arc::clone(self);
         std::thread::spawn(move || {
@@ -370,9 +327,8 @@ impl AppState {
                 let _ = state.engine.restorer();
             }
 
-            work.par_iter()
-                .zip(out_names.par_iter())
-                .for_each(|((id, name, bytes), out_filename)| {
+            work.par_iter().zip(out_names.par_iter()).for_each(
+                |((id, name, bytes), out_filename)| {
                     if state.bulk_cancel.load(Ordering::Relaxed) {
                         return;
                     }
@@ -386,7 +342,7 @@ impl AppState {
                     let ext = Path::new(name).extension().and_then(|s| s.to_str());
                     let res = state.engine.vectorize_bytes(bytes, ext, &opts);
 
-                    let write_res: Result<(String, TraceMeta), String> = match res {
+                    let write_res: Result<(Arc<String>, TraceMeta), String> = match res {
                         Ok(vr) => {
                             let meta = meta_from_result(&vr);
                             if let Some(ref dir) = export_dir {
@@ -395,10 +351,10 @@ impl AppState {
                                 {
                                     Err(format!("Failed writing {out_filename}: {e}"))
                                 } else {
-                                    Ok((vr.svg, meta))
+                                    Ok((Arc::new(vr.svg), meta))
                                 }
                             } else {
-                                Ok((vr.svg, meta))
+                                Ok((Arc::new(vr.svg), meta))
                             }
                         }
                         Err(e) => Err(e.to_string()),
@@ -420,7 +376,8 @@ impl AppState {
                         }
                     }
                     state.bulk_done.fetch_add(1, Ordering::Relaxed);
-                });
+                },
+            );
 
             state.bulk_running.store(false, Ordering::SeqCst);
         });
@@ -435,16 +392,20 @@ impl AppState {
     pub fn export_all_traced(&self, out_dir: &Path) -> Result<usize, String> {
         std::fs::create_dir_all(out_dir).map_err(|e| format!("Failed creating folder: {e}"))?;
         let guard = self.items.lock().unwrap();
-        let exportable: Vec<(u64, String, String)> = guard
+        let exportable: Vec<(u64, String, Arc<String>)> = guard
             .iter()
-            .filter_map(|it| it.svg.as_ref().map(|svg| (it.id, it.name.clone(), svg.clone())))
+            .filter_map(|it| {
+                it.svg
+                    .as_ref()
+                    .map(|svg| (it.id, it.name.clone(), Arc::clone(svg)))
+            })
             .collect();
         drop(guard);
 
-        let names = allocate_unique_svg_names_from_pairs(&exportable);
+        let names = allocate_unique_svg_names(&exportable);
         let mut count = 0usize;
         for ((_, _, svg), filename) in exportable.iter().zip(names.iter()) {
-            std::fs::write(out_dir.join(filename), svg)
+            std::fs::write(out_dir.join(filename), svg.as_bytes())
                 .map_err(|e| format!("Failed writing {filename}: {e}"))?;
             count += 1;
         }
@@ -460,8 +421,6 @@ impl QueueItem {
             name: self.name.clone(),
             width: self.width,
             height: self.height,
-            byte_len: self.byte_len,
-            is_sample: self.is_sample,
             status: self.status.clone(),
             meta: self.meta.clone(),
             has_svg: self.svg.is_some(),
@@ -469,31 +428,9 @@ impl QueueItem {
     }
 }
 
-pub fn run_rfd_direct(kind: DialogKind) -> DialogResult {
-    match kind {
-        DialogKind::PickFiles => {
-            let files = rfd::FileDialog::new()
-                .add_filter("Images", &["png", "jpg", "jpeg", "webp", "bmp", "gif"])
-                .pick_files()
-                .unwrap_or_default();
-            DialogResult::Files(files)
-        }
-        DialogKind::PickFolder => DialogResult::Folder(rfd::FileDialog::new().pick_folder()),
-        DialogKind::SaveSvg { default_name } => {
-            let path = rfd::FileDialog::new()
-                .add_filter("SVG Vector", &["svg"])
-                .set_file_name(&default_name)
-                .save_file();
-            DialogResult::Save(path)
-        }
-    }
-}
-
 fn meta_from_result(vr: &VectorizeResult) -> TraceMeta {
     let (element_count, node_count) = count_svg_stats(&vr.svg);
     TraceMeta {
-        width: vr.width,
-        height: vr.height,
         route: vr.route.clone(),
         restored: vr.restored,
         upscaled: vr.upscaled,
@@ -538,12 +475,34 @@ pub fn count_svg_stats(svg: &str) -> (usize, usize) {
                         if let Some(d) = extract_attr(tag_body, "d") {
                             nodes += d
                                 .bytes()
-                                .filter(|b| matches!(b, b'M' | b'm' | b'L' | b'l' | b'H' | b'h' | b'V' | b'v' | b'C' | b'c' | b'S' | b's' | b'Q' | b'q' | b'T' | b't' | b'A' | b'a'))
+                                .filter(|b| {
+                                    matches!(
+                                        b,
+                                        b'M' | b'm'
+                                            | b'L'
+                                            | b'l'
+                                            | b'H'
+                                            | b'h'
+                                            | b'V'
+                                            | b'v'
+                                            | b'C'
+                                            | b'c'
+                                            | b'S'
+                                            | b's'
+                                            | b'Q'
+                                            | b'q'
+                                            | b'T'
+                                            | b't'
+                                            | b'A'
+                                            | b'a'
+                                    )
+                                })
                                 .count();
                         }
-                    } else if rest.starts_with("circle") || rest.starts_with("ellipse") {
-                        nodes += 4;
-                    } else if rest.starts_with("rect") {
+                    } else if rest.starts_with("circle")
+                        || rest.starts_with("ellipse")
+                        || rest.starts_with("rect")
+                    {
                         nodes += 4;
                     }
                     i += end + 2;
@@ -574,15 +533,7 @@ fn extract_attr<'a>(tag: &'a str, attr: &str) -> Option<&'a str> {
     None
 }
 
-fn allocate_unique_svg_names(items: &[(u64, String, Vec<u8>)]) -> Vec<String> {
-    let mut used = HashSet::new();
-    items
-        .iter()
-        .map(|(_, name, _)| unique_stem_svg(name, &mut used))
-        .collect()
-}
-
-fn allocate_unique_svg_names_from_pairs(items: &[(u64, String, String)]) -> Vec<String> {
+fn allocate_unique_svg_names<T>(items: &[(u64, String, T)]) -> Vec<String> {
     let mut used = HashSet::new();
     items
         .iter()
@@ -605,42 +556,17 @@ fn unique_stem_svg(name: &str, used: &mut HashSet<String>) -> String {
     candidate
 }
 
-fn mime_for(fmt: Option<image::ImageFormat>, name: &str) -> &'static str {
-    match fmt {
-        Some(image::ImageFormat::Png) => "image/png",
-        Some(image::ImageFormat::Jpeg) => "image/jpeg",
-        Some(image::ImageFormat::WebP) => "image/webp",
-        Some(image::ImageFormat::Gif) => "image/gif",
-        Some(image::ImageFormat::Bmp) => "image/bmp",
-        _ => {
-            let lower = name.to_ascii_lowercase();
-            if lower.ends_with(".jpg") || lower.ends_with(".jpeg") {
-                "image/jpeg"
-            } else if lower.ends_with(".webp") {
-                "image/webp"
-            } else if lower.ends_with(".gif") {
-                "image/gif"
-            } else if lower.ends_with(".bmp") {
-                "image/bmp"
-            } else {
-                "image/png"
-            }
-        }
-    }
-}
+const THUMB_SIDE: u32 = 220;
 
-fn generate_session_token() -> String {
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_nanos())
-        .unwrap_or(0x5eed_cafe);
-    let pid = std::process::id() as u128;
-    let stack_val = 0u8;
-    let stack_addr = (&stack_val as *const u8 as usize) as u128;
-    let mix = nanos
-        ^ (pid.wrapping_mul(0x9e37_79b9_7f4a_7c15))
-        ^ (stack_addr.rotate_left(17));
-    format!("{mix:032x}")
+fn make_thumbnail(img: &image::DynamicImage, side: u32) -> image::RgbaImage {
+    let (w, h) = (img.width().max(1), img.height().max(1));
+    if w <= side && h <= side {
+        return img.to_rgba8();
+    }
+    let scale = side as f64 / w.max(h) as f64;
+    let tw = ((w as f64 * scale).round() as u32).max(1);
+    let th = ((h as f64 * scale).round() as u32).max(1);
+    img.resize_exact(tw, th, FilterType::Triangle).to_rgba8()
 }
 
 #[cfg(test)]
@@ -653,7 +579,10 @@ mod tests {
         let state = AppState::new(engine, true);
         let st = state.status();
         assert_eq!(st.items.len(), 4);
-        assert!(st.items.iter().all(|it| it.is_sample && it.width > 0 && it.height > 0));
+        assert!(st
+            .items
+            .iter()
+            .all(|it| it.width > 0 && it.height > 0 && !it.has_svg));
     }
 
     #[test]
@@ -664,7 +593,7 @@ mod tests {
         let added = state
             .add_bytes("user_logo.png".into(), sample.bytes)
             .unwrap();
-        assert!(!added.is_sample);
+        assert_eq!(added.name, "user_logo.png");
         let st = state.status();
         assert_eq!(st.items.len(), 1);
         assert_eq!(st.items[0].name, "user_logo.png");
@@ -680,10 +609,10 @@ mod tests {
 
     #[test]
     fn unique_stem_handles_collisions() {
-        let items = vec![
-            (1, "a/icon.png".into(), Vec::new()),
-            (2, "b/icon.jpg".into(), Vec::new()),
-            (3, "other.png".into(), Vec::new()),
+        let items: Vec<(u64, String, ())> = vec![
+            (1, "a/icon.png".into(), ()),
+            (2, "b/icon.jpg".into(), ()),
+            (3, "other.png".into(), ()),
         ];
         let names = allocate_unique_svg_names(&items);
         assert_eq!(names, vec!["icon.svg", "icon_1.svg", "other.svg"]);

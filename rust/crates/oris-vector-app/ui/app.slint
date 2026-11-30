@@ -1,0 +1,1169 @@
+// Oris Vector — native desktop UI (Slint).
+// SPDX-License-Identifier: GPL-3.0-only
+
+import { ScrollView, Palette } from "std-widgets.slint";
+import { Theme, Opts } from "theme.slint";
+import { Btn, ToolBtn, Segmented, SegOption, ToggleRow, SliderBlock, PanelHeader, FieldLabel, Pill, BrandMark, Icon } from "widgets.slint";
+
+export { Theme, Opts }
+
+export struct ItemRow {
+    id: int,
+    name: string,
+    thumb: image,
+    badge: string,
+    // pending | tracing | done | error
+    kind: string,
+    active: bool,
+}
+
+component ThumbCard inherits Rectangle {
+    in property <ItemRow> item;
+    callback select();
+    callback remove();
+
+    width: 120px;
+    height: 94px;
+    border-radius: 8px;
+    background: Theme.surface-2;
+    border-width: root.item.active ? 2px : 1px;
+    border-color: root.item.active ? Theme.accent : (card-touch.has-hover ? Theme.text-muted : Theme.border);
+    accessible-role: list-item;
+    accessible-label: root.item.name;
+    accessible-item-selected: root.item.active;
+    accessible-action-default => { root.select(); }
+
+    Rectangle {
+        x: 5px;
+        y: 5px;
+        width: parent.width - 10px;
+        height: 60px;
+        border-radius: 5px;
+        background: Theme.dark ? #0b0e14 : #ffffff;
+        clip: true;
+        Image {
+            source: root.item.thumb;
+            width: parent.width;
+            height: parent.height;
+            image-fit: contain;
+        }
+    }
+
+    HorizontalLayout {
+        x: 6px;
+        y: 68px;
+        width: parent.width - 12px;
+        height: 20px;
+        spacing: 4px;
+        Text {
+            text: root.item.name;
+            color: Theme.text;
+            font-size: Theme.font-size-tiny;
+            overflow: elide;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+        }
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                height: 16px;
+                min-width: badge-text.preferred-width + 8px;
+                border-radius: 4px;
+                background: root.item.kind == "done" ? Theme.ok.with-alpha(0.18)
+                    : root.item.kind == "error" ? Theme.danger.with-alpha(0.18)
+                    : root.item.kind == "tracing" ? Theme.warn.with-alpha(0.18)
+                    : Theme.control;
+                badge-text := Text {
+                    text: root.item.badge;
+                    font-size: 10px;
+                    font-weight: 600;
+                    color: root.item.kind == "done" ? Theme.ok
+                        : root.item.kind == "error" ? Theme.danger
+                        : root.item.kind == "tracing" ? Theme.warn
+                        : Theme.text-muted;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+        }
+    }
+
+    card-touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.select(); }
+
+        Rectangle {
+            visible: card-touch.has-hover;
+            x: parent.width - self.width - 4px;
+            y: 4px;
+            width: 20px;
+            height: 20px;
+            border-radius: 10px;
+            background: remove-touch.has-hover ? Theme.danger : #000000a0;
+            Text {
+                text: "×";
+                color: #ffffff;
+                font-size: 14px;
+                font-weight: 700;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+            remove-touch := TouchArea {
+                mouse-cursor: pointer;
+                clicked => { root.remove(); }
+            }
+        }
+    }
+}
+
+component PaneLabel inherits Rectangle {
+    in property <string> text;
+    height: 20px;
+    width: pane-label.preferred-width + 14px;
+    border-radius: 4px;
+    background: #000000a0;
+    pane-label := Text {
+        text: root.text;
+        color: #ffffff;
+        font-size: 10px;
+        font-weight: 700;
+        letter-spacing: 0.5px;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+}
+
+export component AppWindow inherits Window {
+    title: "Oris Vector";
+    icon: @image-url("../assets/oris-icon.svg");
+    preferred-width: 1380px;
+    preferred-height: 860px;
+    min-width: 920px;
+    min-height: 620px;
+    background: Theme.bg;
+    default-font-size: Theme.font-size;
+
+    // ---------------------------------------------------------------- state from Rust
+    in property <[ItemRow]> items;
+    in property <string> app-version;
+    in property <string> engine-text: "Checking engine…";
+    in property <bool> engine-ok: false;
+    in property <string> active-name: "No image loaded";
+    in property <string> route-text;
+    in property <string> meta-text: "—";
+    in property <bool> can-save: false;
+    in property <bool> tracing: false;
+    in property <string> queue-count-text: "0 images";
+    in property <string> bulk-status-text;
+    in property <bool> bulk-running: false;
+    in property <bool> can-export: false;
+    in property <bool> drag-over: false;
+
+    in property <image> source-image;
+    in property <int> img-w: 0;
+    in property <int> img-h: 0;
+    in property <image> checker;
+
+    // Live SVG raster of the viewport (rendered by Rust with resvg at screen resolution),
+    // plus the camera it was rendered with so it can be reprojected while a new one renders.
+    in property <image> svg-image;
+    in property <bool> has-svg-render: false;
+    in property <float> render-zoom: 1;
+    in property <length> render-pan-x;
+    in property <length> render-pan-y;
+    in property <length> render-w;
+    in property <length> render-h;
+
+    in property <bool> chip-visible: false;
+    in property <string> chip-tag;
+    in property <color> chip-color;
+    in property <string> chip-color-text;
+    in property <string> chip-detail;
+    in property <bool> chip-hidden: false;
+
+    in property <string> toast-text;
+    in property <bool> toast-error: false;
+    in property <bool> toast-visible: false;
+
+    // ---------------------------------------------------------------- view state (UI-owned)
+    // split | side | svg | original
+    in-out property <string> view-mode: "split";
+    in-out property <float> zoom: 1;
+    in-out property <length> pan-x;
+    in-out property <length> pan-y;
+    in-out property <float> split: 0.5;
+    in-out property <bool> focus-mode: false;
+    in-out property <bool> inspector-on: false;
+    in-out property <bool> auto-fit: true;
+
+    out property <length> svg-pane-w: root.view-mode == "side" ? viewport.width / 2 : viewport.width;
+    out property <length> svg-pane-h: viewport.height;
+    private property <length> split-x: viewport.width * root.split;
+    private property <length> img-sw: root.img-w * 1px * root.zoom;
+    private property <length> img-sh: root.img-h * 1px * root.zoom;
+    private property <bool> has-items: root.items.length > 0;
+
+    // ---------------------------------------------------------------- callbacks to Rust
+    callback open-files();
+    callback open-folder();
+    callback save-svg();
+    callback toggle-theme();
+    callback select-item(id: int);
+    callback remove-item(id: int);
+    callback bulk-trace();
+    callback bulk-stop();
+    callback bulk-export();
+    callback queue-reset();
+    callback view-changed();
+    callback pick(x: length, y: length);
+    callback toggle-shape();
+    callback clear-shape();
+    callback paste();
+    callback navigate(delta: int);
+
+    changed zoom => { root.view-changed(); }
+    changed pan-x => { root.view-changed(); }
+    changed pan-y => { root.view-changed(); }
+    changed svg-pane-w => {
+        if root.auto-fit { root.fit(); }
+        root.view-changed();
+    }
+    changed svg-pane-h => {
+        if root.auto-fit { root.fit(); }
+        root.view-changed();
+    }
+    changed view-mode => {
+        if root.auto-fit { root.fit(); }
+        root.view-changed();
+    }
+    changed inspector-on => {
+        if !root.inspector-on { root.clear-shape(); }
+    }
+
+    // ---------------------------------------------------------------- camera
+    public function set-dark(dark: bool) {
+        Theme.dark = dark;
+        Palette.color-scheme = dark ? ColorScheme.dark : ColorScheme.light;
+    }
+
+    public function fit() {
+        if root.img-w <= 0 || root.img-h <= 0 || root.svg-pane-w <= 0 || root.svg-pane-h <= 0 {
+            return;
+        }
+        let pad = 28px;
+        let z = min((root.svg-pane-w - 2 * pad) / (root.img-w * 1px), (root.svg-pane-h - 2 * pad) / (root.img-h * 1px));
+        root.zoom = clamp(z, 0.02, 64);
+        root.pan-x = (root.svg-pane-w - root.img-w * 1px * root.zoom) / 2;
+        root.pan-y = (root.svg-pane-h - root.img-h * 1px * root.zoom) / 2;
+        root.auto-fit = true;
+    }
+
+    public function zoom-actual() {
+        if root.img-w <= 0 { return; }
+        root.zoom-at(1 / root.zoom, root.svg-pane-w / 2, root.svg-pane-h / 2);
+    }
+
+    public function zoom-at(factor: float, cx: length, cy: length) {
+        if root.img-w <= 0 { return; }
+        let nz = clamp(root.zoom * factor, 0.02, 64);
+        let k = nz / root.zoom;
+        root.pan-x = cx - (cx - root.pan-x) * k;
+        root.pan-y = cy - (cy - root.pan-y) * k;
+        root.zoom = nz;
+        root.auto-fit = false;
+    }
+
+    public function zoom-center(factor: float) {
+        root.zoom-at(factor, root.svg-pane-w / 2, root.svg-pane-h / 2);
+    }
+
+    // ---------------------------------------------------------------- layout
+    key-handler := FocusScope {
+        init => { self.focus(); }
+
+        capture-key-pressed(e) => {
+            if e.modifiers.control {
+                if e.text == "s" || e.text == "S" { root.save-svg(); return accept; }
+                if e.text == "v" || e.text == "V" { root.paste(); return accept; }
+                if e.text == "o" || e.text == "O" {
+                    if e.modifiers.shift { root.open-folder(); } else { root.open-files(); }
+                    return accept;
+                }
+            }
+            reject
+        }
+
+        key-pressed(e) => {
+            if e.modifiers.control || e.modifiers.alt || e.modifiers.meta { return reject; }
+            if e.text == "0" { root.fit(); return accept; }
+            if e.text == "1" { root.zoom-actual(); return accept; }
+            if e.text == "+" || e.text == "=" { root.zoom-center(1.25); return accept; }
+            if e.text == "-" || e.text == "_" { root.zoom-center(0.8); return accept; }
+            if e.text == "i" || e.text == "I" { root.inspector-on = !root.inspector-on; return accept; }
+            if e.text == "f" || e.text == "F" { root.focus-mode = !root.focus-mode; return accept; }
+            if e.text == Key.Escape {
+                if root.chip-visible { root.clear-shape(); } else if root.focus-mode { root.focus-mode = false; }
+                return accept;
+            }
+            if e.text == Key.RightArrow { root.navigate(1); return accept; }
+            if e.text == Key.LeftArrow { root.navigate(-1); return accept; }
+            reject
+        }
+
+        VerticalLayout {
+            // ======================================================= top bar
+            if !root.focus-mode : Rectangle {
+                height: 52px;
+                background: Theme.surface;
+                Rectangle {
+                    y: parent.height - 1px;
+                    height: 1px;
+                    background: Theme.border;
+                }
+                HorizontalLayout {
+                    padding-left: 16px;
+                    padding-right: 16px;
+                    spacing: 10px;
+                    alignment: stretch;
+                    VerticalLayout {
+                        alignment: center;
+                        BrandMark { }
+                    }
+                    Text {
+                        text: "Oris Vector";
+                        color: Theme.text;
+                        font-size: 15px;
+                        font-weight: 700;
+                        vertical-alignment: center;
+                    }
+                    Text {
+                        text: "v" + root.app-version;
+                        color: Theme.text-muted;
+                        font-size: Theme.font-size-tiny;
+                        vertical-alignment: center;
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        Pill {
+                            text: root.engine-text;
+                            tint: root.engine-ok ? Theme.ok : Theme.warn;
+                        }
+                    }
+                    Rectangle { horizontal-stretch: 1; }
+                    VerticalLayout {
+                        alignment: center;
+                        Btn {
+                            text: "Open Image";
+                            kind: "primary";
+                            clicked => { root.open-files(); }
+                        }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        Btn {
+                            text: "Open Folder";
+                            clicked => { root.open-folder(); }
+                        }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        Btn {
+                            text: "Save as SVG";
+                            enabled: root.can-save;
+                            clicked => { root.save-svg(); }
+                        }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        ToolBtn {
+                            label: Theme.dark ? "Switch to light theme" : "Switch to dark theme";
+                            icon: Theme.dark
+                                ? "M16 12 A4 4 0 1 1 8 12 A4 4 0 1 1 16 12 Z M12 2v2 M12 20v2 M4.93 4.93l1.41 1.41 M17.66 17.66l1.41 1.41 M2 12h2 M20 12h2 M4.93 19.07l1.41-1.41 M17.66 6.34l1.41-1.41"
+                                : "M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z";
+                            clicked => { root.toggle-theme(); }
+                        }
+                    }
+                }
+            }
+
+            // ======================================================= workspace
+            HorizontalLayout {
+                vertical-stretch: 1;
+
+                // ------------------------------------------- main stage
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    padding: root.focus-mode ? 0px : 12px;
+                    spacing: 10px;
+
+                    // canvas card
+                    Rectangle {
+                        vertical-stretch: 1;
+                        background: Theme.surface;
+                        border-radius: root.focus-mode ? 0px : Theme.radius;
+                        border-width: root.focus-mode ? 0px : 1px;
+                        border-color: Theme.border;
+                        clip: true;
+
+                        VerticalLayout {
+                            // ---- canvas header
+                            Rectangle {
+                                height: 44px;
+                                Rectangle {
+                                    y: parent.height - 1px;
+                                    height: 1px;
+                                    background: Theme.border-subtle;
+                                }
+                                HorizontalLayout {
+                                    padding-left: 14px;
+                                    padding-right: 10px;
+                                    spacing: 10px;
+                                    HorizontalLayout {
+                                        horizontal-stretch: 1;
+                                        spacing: 8px;
+                                        Text {
+                                            text: root.active-name;
+                                            color: Theme.text;
+                                            font-weight: 600;
+                                            overflow: elide;
+                                            vertical-alignment: center;
+                                            horizontal-stretch: 1;
+                                            max-width: self.preferred-width;
+                                        }
+                                        if root.route-text != "" : VerticalLayout {
+                                            alignment: center;
+                                            Pill {
+                                                text: root.route-text;
+                                                tint: Theme.accent-hover;
+                                            }
+                                        }
+                                        Rectangle { horizontal-stretch: 1; }
+                                    }
+                                    VerticalLayout {
+                                        alignment: center;
+                                        Segmented {
+                                            width: 300px;
+                                            item-height: 24px;
+                                            options: [
+                                                { value: "split", label: "Split" },
+                                                { value: "side", label: "Side-by-Side" },
+                                                { value: "svg", label: "SVG" },
+                                                { value: "original", label: "Original" },
+                                            ];
+                                            value <=> root.view-mode;
+                                        }
+                                    }
+                                    HorizontalLayout {
+                                        horizontal-stretch: 1;
+                                        spacing: 8px;
+                                        Rectangle { horizontal-stretch: 1; }
+                                        Text {
+                                            text: root.meta-text;
+                                            color: Theme.text-muted;
+                                            font-size: Theme.font-size-small;
+                                            overflow: elide;
+                                            vertical-alignment: center;
+                                            horizontal-alignment: right;
+                                            min-width: 40px;
+                                        }
+                                        VerticalLayout {
+                                            alignment: center;
+                                            ToolBtn {
+                                                bare: true;
+                                                active: root.focus-mode;
+                                                label: "Toggle focused full-canvas view (F)";
+                                                icon: "M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3";
+                                                clicked => { root.focus-mode = !root.focus-mode; }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            // ---- trace progress (indeterminate)
+                            Rectangle {
+                                height: 2px;
+                                background: root.tracing ? Theme.accent.with-alpha(0.18) : transparent;
+                                clip: true;
+                                if root.tracing : Rectangle {
+                                    property <float> t: mod(animation-tick() / 1ms, 1400) / 1400;
+                                    width: parent.width * 0.3;
+                                    x: (parent.width * 1.3) * self.t - self.width;
+                                    background: Theme.accent-hover;
+                                }
+                            }
+
+                            // ---- viewport
+                            viewport := Rectangle {
+                                vertical-stretch: 1;
+                                background: Theme.viewport-bg;
+                                clip: true;
+
+                                // SVG pane (left / full)
+                                Rectangle {
+                                    x: 0;
+                                    y: 0;
+                                    width: root.svg-pane-w;
+                                    height: parent.height;
+                                    clip: true;
+                                    visible: root.view-mode != "original";
+
+                                    if Opts.no-background && root.img-w > 0 : Rectangle {
+                                        x: root.pan-x;
+                                        y: root.pan-y;
+                                        width: root.img-sw;
+                                        height: root.img-sh;
+                                        clip: true;
+                                        Image {
+                                            width: parent.width;
+                                            height: parent.height;
+                                            source: root.checker;
+                                            horizontal-tiling: repeat;
+                                            vertical-tiling: repeat;
+                                        }
+                                    }
+
+                                    Image {
+                                        visible: root.has-svg-render;
+                                        source: root.svg-image;
+                                        x: root.pan-x - root.render-pan-x * root.zoom / root.render-zoom;
+                                        y: root.pan-y - root.render-pan-y * root.zoom / root.render-zoom;
+                                        width: root.render-w * root.zoom / root.render-zoom;
+                                        height: root.render-h * root.zoom / root.render-zoom;
+                                        image-fit: fill;
+                                    }
+
+                                    if root.has-items && root.view-mode != "original" : PaneLabel {
+                                        x: 10px;
+                                        y: 10px;
+                                        text: "SVG";
+                                    }
+                                }
+
+                                // Original bitmap pane (clipped at the split, right half, or full)
+                                original-pane := Rectangle {
+                                    property <length> origin-x: root.view-mode == "split" ? root.split-x : 0px;
+                                    x: root.view-mode == "side" ? root.svg-pane-w : root.view-mode == "split" ? root.split-x : 0px;
+                                    y: 0;
+                                    width: root.view-mode == "side" ? root.svg-pane-w : viewport.width - self.x;
+                                    height: parent.height;
+                                    visible: root.view-mode != "svg";
+                                    background: Theme.viewport-bg;
+                                    clip: true;
+
+                                    Image {
+                                        source: root.source-image;
+                                        x: root.pan-x - original-pane.origin-x;
+                                        y: root.pan-y;
+                                        width: root.img-sw;
+                                        height: root.img-sh;
+                                        image-fit: fill;
+                                        image-rendering: root.zoom >= 3 ? pixelated : smooth;
+                                    }
+
+                                    if root.has-items : PaneLabel {
+                                        x: parent.width - self.width - 10px;
+                                        y: 10px;
+                                        text: "ORIGINAL";
+                                    }
+                                }
+
+                                if root.view-mode == "side" : Rectangle {
+                                    x: root.svg-pane-w;
+                                    width: 1px;
+                                    background: Theme.border;
+                                }
+
+                                // camera: pan (drag), zoom (wheel), pick (inspector click)
+                                camera-touch := TouchArea {
+                                    property <length> start-pan-x;
+                                    property <length> start-pan-y;
+                                    property <bool> dragged;
+                                    mouse-cursor: root.inspector-on ? crosshair : (self.pressed && self.dragged ? grabbing : grab);
+
+                                    pointer-event(e) => {
+                                        if e.kind == PointerEventKind.down {
+                                            self.start-pan-x = root.pan-x;
+                                            self.start-pan-y = root.pan-y;
+                                            self.dragged = false;
+                                            key-handler.focus();
+                                        }
+                                    }
+                                    moved => {
+                                        if self.pressed {
+                                            let dx = self.mouse-x - self.pressed-x;
+                                            let dy = self.mouse-y - self.pressed-y;
+                                            if abs(dx) > 3px || abs(dy) > 3px {
+                                                self.dragged = true;
+                                            }
+                                            if self.dragged {
+                                                root.pan-x = self.start-pan-x + dx;
+                                                root.pan-y = self.start-pan-y + dy;
+                                                root.auto-fit = false;
+                                            }
+                                        }
+                                    }
+                                    clicked => {
+                                        if self.dragged || !root.inspector-on { return; }
+                                        let on-svg = root.view-mode == "svg"
+                                            || (root.view-mode == "side" && self.mouse-x < root.svg-pane-w)
+                                            || (root.view-mode == "split" && self.mouse-x < root.split-x);
+                                        if on-svg {
+                                            root.pick(self.mouse-x, self.mouse-y);
+                                        } else {
+                                            root.clear-shape();
+                                        }
+                                    }
+                                    double-clicked => {
+                                        if !root.inspector-on { root.fit(); }
+                                    }
+                                    scroll-event(e) => {
+                                        let local-x = root.view-mode == "side" && self.mouse-x >= root.svg-pane-w ? self.mouse-x - root.svg-pane-w : self.mouse-x;
+                                        let d = e.delta-y != 0 ? e.delta-y : e.delta-x;
+                                        root.zoom-at(pow(1.0018, d / 1px), local-x, self.mouse-y);
+                                        accept
+                                    }
+                                }
+
+                                // split divider
+                                if root.view-mode == "split" && root.has-items : Rectangle {
+                                    x: root.split-x - 1px;
+                                    width: 2px;
+                                    height: parent.height;
+                                    background: #ffffffd0;
+                                    drop-shadow-blur: 4px;
+                                    drop-shadow-color: #00000060;
+
+                                    Rectangle {
+                                        x: (parent.width - self.width) / 2;
+                                        y: (parent.height - self.height) / 2;
+                                        width: 30px;
+                                        height: 30px;
+                                        border-radius: 15px;
+                                        background: #ffffff;
+                                        border-width: 1px;
+                                        border-color: #00000030;
+                                        drop-shadow-blur: 6px;
+                                        drop-shadow-color: #00000060;
+                                        Path {
+                                            width: 16px;
+                                            height: 16px;
+                                            x: (parent.width - self.width) / 2;
+                                            y: (parent.height - self.height) / 2;
+                                            viewbox-width: 20;
+                                            viewbox-height: 20;
+                                            fill: transparent;
+                                            stroke: #1f2328;
+                                            stroke-width: 1.8px;
+                                            stroke-line-cap: round;
+                                            commands: "M7 6l-4 4 4 4M13 6l4 4-4 4";
+                                        }
+                                    }
+
+                                    TouchArea {
+                                        x: (parent.width - self.width) / 2;
+                                        width: 26px;
+                                        mouse-cursor: ew-resize;
+                                        moved => {
+                                            if self.pressed {
+                                                root.split = clamp((parent.x + self.x + self.mouse-x) / max(1px, viewport.width), 0.02, 0.98);
+                                            }
+                                        }
+                                        double-clicked => { root.split = 0.5; }
+                                    }
+                                }
+
+                                // inspector chip
+                                if root.chip-visible : Rectangle {
+                                    x: 12px;
+                                    y: 38px;
+                                    width: chip-row.preferred-width;
+                                    height: chip-row.preferred-height;
+                                    border-radius: 8px;
+                                    background: Theme.surface;
+                                    border-width: 1px;
+                                    border-color: Theme.inspector;
+                                    drop-shadow-blur: 10px;
+                                    drop-shadow-color: #00000050;
+                                    chip-row := VerticalLayout {
+                                        padding: 10px;
+                                        spacing: 8px;
+                                        HorizontalLayout {
+                                            spacing: 8px;
+                                            Text {
+                                                text: "<" + root.chip-tag + ">";
+                                                color: Theme.inspector;
+                                                font-weight: 700;
+                                                font-family: "monospace";
+                                                vertical-alignment: center;
+                                            }
+                                            VerticalLayout {
+                                                alignment: center;
+                                                Rectangle {
+                                                    width: 14px;
+                                                    height: 14px;
+                                                    border-radius: 3px;
+                                                    background: root.chip-color;
+                                                    border-width: 1px;
+                                                    border-color: Theme.border;
+                                                }
+                                            }
+                                            Text {
+                                                text: root.chip-color-text;
+                                                color: Theme.text;
+                                                font-family: "monospace";
+                                                vertical-alignment: center;
+                                            }
+                                            Text {
+                                                text: root.chip-detail;
+                                                color: Theme.text-muted;
+                                                font-size: Theme.font-size-small;
+                                                vertical-alignment: center;
+                                            }
+                                        }
+                                        HorizontalLayout {
+                                            spacing: 6px;
+                                            Btn {
+                                                small: true;
+                                                text: root.chip-hidden ? "Show" : "Hide";
+                                                clicked => { root.toggle-shape(); }
+                                            }
+                                            Btn {
+                                                small: true;
+                                                kind: "ghost";
+                                                text: "Done";
+                                                clicked => { root.clear-shape(); }
+                                            }
+                                            Rectangle { horizontal-stretch: 1; }
+                                        }
+                                    }
+                                }
+
+                                // empty state
+                                if !root.has-items : VerticalLayout {
+                                    alignment: center;
+                                    spacing: 14px;
+                                    Text {
+                                        text: "Drag & drop images or folders here, paste with Ctrl+V, or";
+                                        color: Theme.text-muted;
+                                        horizontal-alignment: center;
+                                    }
+                                    HorizontalLayout {
+                                        alignment: center;
+                                        Btn {
+                                            text: "Select Image";
+                                            kind: "primary";
+                                            clicked => { root.open-files(); }
+                                        }
+                                    }
+                                }
+
+                                // floating canvas tools (bottom-right)
+                                HorizontalLayout {
+                                    x: parent.width - self.width - 12px;
+                                    y: parent.height - self.height - 12px;
+                                    width: self.preferred-width;
+                                    height: self.preferred-height;
+                                    spacing: 8px;
+                                    ToolBtn {
+                                        label: "Curve & path inspector (I)";
+                                        active: root.inspector-on;
+                                        icon: "M5 3l14 9-6 1.5L10.5 20z";
+                                        clicked => { root.inspector-on = !root.inspector-on; }
+                                    }
+                                    Rectangle {
+                                        width: tools-row.preferred-width;
+                                        height: 30px;
+                                        border-radius: 6px;
+                                        background: Theme.control;
+                                        border-width: 1px;
+                                        border-color: Theme.border;
+                                        clip: true;
+                                        tools-row := HorizontalLayout {
+                                            ToolBtn {
+                                                bare: true;
+                                                text: "+";
+                                                label: "Zoom in (+)";
+                                                clicked => { root.zoom-center(1.25); }
+                                            }
+                                            ToolBtn {
+                                                bare: true;
+                                                text: "−";
+                                                label: "Zoom out (−)";
+                                                clicked => { root.zoom-center(0.8); }
+                                            }
+                                            ToolBtn {
+                                                bare: true;
+                                                width: 38px;
+                                                text: "1:1";
+                                                label: "Actual size (1)";
+                                                clicked => { root.zoom-actual(); }
+                                            }
+                                            ToolBtn {
+                                                bare: true;
+                                                label: "Fit to view (0)";
+                                                icon: "M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7";
+                                                clicked => { root.fit(); }
+                                            }
+                                        }
+                                    }
+                                }
+
+                                // zoom readout (bottom-left)
+                                if root.has-items : Rectangle {
+                                    x: 12px;
+                                    y: parent.height - self.height - 12px;
+                                    height: 24px;
+                                    width: zoom-label.preferred-width + 16px;
+                                    border-radius: 5px;
+                                    background: #000000a0;
+                                    zoom-label := Text {
+                                        text: round(root.zoom * 100) + "%";
+                                        color: #ffffff;
+                                        font-size: Theme.font-size-tiny;
+                                        font-weight: 600;
+                                        horizontal-alignment: center;
+                                        vertical-alignment: center;
+                                    }
+                                }
+
+                                // drop overlay
+                                if root.drag-over : Rectangle {
+                                    background: Theme.accent.with-alpha(0.16);
+                                    border-width: 2px;
+                                    border-color: Theme.accent-hover;
+                                    border-radius: 6px;
+                                    Rectangle {
+                                        width: drop-col.preferred-width;
+                                        height: drop-col.preferred-height;
+                                        border-radius: 10px;
+                                        background: Theme.surface;
+                                        border-width: 1px;
+                                        border-color: Theme.border;
+                                        drop-col := VerticalLayout {
+                                            padding: 22px;
+                                            spacing: 6px;
+                                            Text {
+                                                text: "Drop images or folders to vectorize";
+                                                color: Theme.text;
+                                                font-size: 15px;
+                                                font-weight: 700;
+                                                horizontal-alignment: center;
+                                            }
+                                            Text {
+                                                text: "PNG, JPEG, WebP, BMP, GIF — single file or bulk batch";
+                                                color: Theme.text-muted;
+                                                font-size: Theme.font-size-small;
+                                                horizontal-alignment: center;
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // filmstrip + bulk bar
+                    if !root.focus-mode : Rectangle {
+                        height: 150px;
+                        background: Theme.surface;
+                        border-radius: Theme.radius;
+                        border-width: 1px;
+                        border-color: Theme.border;
+                        clip: true;
+                        VerticalLayout {
+                            padding: 10px;
+                            padding-bottom: 6px;
+                            spacing: 6px;
+                            HorizontalLayout {
+                                spacing: 8px;
+                                height: 26px;
+                                Text {
+                                    text: root.queue-count-text;
+                                    color: Theme.text;
+                                    font-weight: 700;
+                                    vertical-alignment: center;
+                                }
+                                Text {
+                                    text: root.bulk-status-text;
+                                    color: Theme.text-muted;
+                                    font-size: Theme.font-size-small;
+                                    vertical-alignment: center;
+                                    overflow: elide;
+                                    horizontal-stretch: 1;
+                                }
+                                if !root.bulk-running : Btn {
+                                    small: true;
+                                    kind: "primary";
+                                    text: "Trace All";
+                                    enabled: root.has-items;
+                                    clicked => { root.bulk-trace(); }
+                                }
+                                if root.bulk-running : Btn {
+                                    small: true;
+                                    kind: "danger";
+                                    text: "Stop";
+                                    clicked => { root.bulk-stop(); }
+                                }
+                                Btn {
+                                    small: true;
+                                    text: "Export All SVGs…";
+                                    enabled: root.can-export && !root.bulk-running;
+                                    clicked => { root.bulk-export(); }
+                                }
+                                Btn {
+                                    small: true;
+                                    kind: "ghost";
+                                    text: "Reset";
+                                    clicked => { root.queue-reset(); }
+                                }
+                            }
+                            ScrollView {
+                                vertical-stretch: 1;
+                                content-width: max(self.visible-width, root.items.length * 128px + 4px);
+                                content-height: self.visible-height;
+                                for item[i] in root.items : ThumbCard {
+                                    x: 2px + i * 128px;
+                                    y: 2px;
+                                    item: item;
+                                    select => { root.select-item(item.id); }
+                                    remove => { root.remove-item(item.id); }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // ------------------------------------------- settings sidebar
+                if !root.focus-mode : Rectangle {
+                    width: 300px;
+                    background: Theme.surface;
+                    Rectangle {
+                        x: 0;
+                        width: 1px;
+                        background: Theme.border;
+                    }
+                    sidebar-scroll := ScrollView {
+                        x: 1px;
+                        width: parent.width - 1px;
+                        content-width: self.visible-width;
+                        content-height: sidebar-col.preferred-height;
+
+                        sidebar-col := VerticalLayout {
+                            width: sidebar-scroll.visible-width;
+                            padding-top: 6px;
+                            padding-bottom: 16px;
+
+                            // ---- Engine & Restoration
+                            engine-group := PanelHeader { title: "ENGINE & RESTORATION"; }
+                            if engine-group.open : VerticalLayout {
+                                padding-left: 14px;
+                                padding-right: 14px;
+                                padding-bottom: 12px;
+                                spacing: 10px;
+                                Segmented {
+                                    options: [
+                                        { value: "fast", label: "Fast" },
+                                        { value: "balanced", label: "Balanced" },
+                                        { value: "quality", label: "Quality" },
+                                    ];
+                                    value <=> Opts.mode;
+                                    selected => { Opts.changed(true); }
+                                }
+                                ToggleRow {
+                                    label: "AI Restorer (NAFNet v2.1)";
+                                    checked <=> Opts.restore;
+                                    toggled => { Opts.changed(true); }
+                                }
+                                FieldLabel { text: "Small-Logo Upscaler 2×"; }
+                                Segmented {
+                                    options: [
+                                        { value: "auto", label: "Auto (≤192)" },
+                                        { value: "off", label: "Off" },
+                                        { value: "on", label: "On" },
+                                    ];
+                                    value <=> Opts.upscale;
+                                    selected => { Opts.changed(true); }
+                                }
+                                ToggleRow {
+                                    label: "Whiten Scan Paper";
+                                    checked <=> Opts.whiten-paper;
+                                    toggled => { Opts.changed(true); }
+                                }
+                                ToggleRow {
+                                    label: "Fit Geometric Primitives";
+                                    checked <=> Opts.whole-shapes;
+                                    toggled => { Opts.changed(true); }
+                                }
+                            }
+                            Rectangle { height: 1px; background: Theme.border-subtle; }
+
+                            // ---- Color & Background
+                            color-group := PanelHeader { title: "COLOR & BACKGROUND"; }
+                            if color-group.open : VerticalLayout {
+                                padding-left: 14px;
+                                padding-right: 14px;
+                                padding-bottom: 12px;
+                                spacing: 10px;
+                                Segmented {
+                                    options: [
+                                        { value: "bw", label: "B/W" },
+                                        { value: "color", label: "Color" },
+                                    ];
+                                    value: Opts.monochrome ? "bw" : "color";
+                                    selected(v) => {
+                                        Opts.monochrome = v == "bw";
+                                        Opts.changed(true);
+                                    }
+                                }
+                                ToggleRow {
+                                    label: "Remove Background";
+                                    checked <=> Opts.no-background;
+                                    toggled => { Opts.changed(true); }
+                                }
+                                SliderBlock {
+                                    label: "Max Colors";
+                                    value-text: Opts.colors == 0 ? "Auto" : round(Opts.colors);
+                                    minimum: 0;
+                                    maximum: 64;
+                                    step: 1;
+                                    value <=> Opts.colors;
+                                    changed => { Opts.changed(false); }
+                                    released => { Opts.changed(true); }
+                                }
+                                SliderBlock {
+                                    label: "Color Merge (ΔE)";
+                                    value-text: Opts.merge == 0 ? "Auto" : round(Opts.merge);
+                                    minimum: 0;
+                                    maximum: 30;
+                                    step: 1;
+                                    value <=> Opts.merge;
+                                    changed => { Opts.changed(false); }
+                                    released => { Opts.changed(true); }
+                                }
+                            }
+                            Rectangle { height: 1px; background: Theme.border-subtle; }
+
+                            // ---- Detail & Curves
+                            detail-group := PanelHeader { title: "DETAIL & CURVES"; }
+                            if detail-group.open : VerticalLayout {
+                                padding-left: 14px;
+                                padding-right: 14px;
+                                padding-bottom: 12px;
+                                spacing: 10px;
+                                SliderBlock {
+                                    label: "Detail / Precision";
+                                    value-text: Opts.precision == 0 ? "Auto" : (round(Opts.precision * 10) / 10);
+                                    minimum: 0;
+                                    maximum: 10;
+                                    step: 0.5;
+                                    value <=> Opts.precision;
+                                    changed => { Opts.changed(false); }
+                                    released => { Opts.changed(true); }
+                                }
+                                SliderBlock {
+                                    label: "Filter Speckle";
+                                    value-text: Opts.min-area == 0 ? "Auto" : round(Opts.min-area) + " px";
+                                    minimum: 0;
+                                    maximum: 64;
+                                    step: 1;
+                                    value <=> Opts.min-area;
+                                    changed => { Opts.changed(false); }
+                                    released => { Opts.changed(true); }
+                                }
+                                FieldLabel { text: "Editability"; }
+                                Segmented {
+                                    options: [
+                                        { value: "auto", label: "Auto" },
+                                        { value: "false", label: "Off" },
+                                        { value: "true", label: "On" },
+                                    ];
+                                    value <=> Opts.editability;
+                                    selected => { Opts.changed(true); }
+                                }
+                            }
+                            Rectangle { height: 1px; background: Theme.border-subtle; }
+
+                            // ---- Advanced
+                            advanced-group := PanelHeader {
+                                title: "ADVANCED";
+                                open: false;
+                            }
+                            if advanced-group.open : VerticalLayout {
+                                padding-left: 14px;
+                                padding-right: 14px;
+                                padding-bottom: 12px;
+                                spacing: 10px;
+                                ToggleRow {
+                                    label: "Harmonize Colors";
+                                    checked <=> Opts.harmonize;
+                                    toggled => { Opts.changed(true); }
+                                }
+                                ToggleRow {
+                                    label: "Detect Strokes";
+                                    checked <=> Opts.detect-strokes;
+                                    toggled => { Opts.changed(true); }
+                                }
+                                ToggleRow {
+                                    label: "Multi-Hypothesis";
+                                    checked <=> Opts.hypotheses;
+                                    toggled => { Opts.changed(true); }
+                                }
+                                SliderBlock {
+                                    label: "Max Dimension";
+                                    value-text: Opts.max-dim == 0 ? "Original" : round(Opts.max-dim) + " px";
+                                    minimum: 0;
+                                    maximum: 2048;
+                                    step: 128;
+                                    value <=> Opts.max-dim;
+                                    changed => { Opts.changed(false); }
+                                    released => { Opts.changed(true); }
+                                }
+                                Btn {
+                                    text: "Reset Defaults";
+                                    full-width: true;
+                                    clicked => { Opts.reset(); }
+                                }
+                            }
+                            Rectangle { height: 1px; background: Theme.border-subtle; }
+
+                            HorizontalLayout {
+                                padding: 14px;
+                                Text {
+                                    text: "Shortcuts: Ctrl+O open · Ctrl+S save · Ctrl+V paste · 0 fit · 1 actual size · I inspector · F focus · ←/→ queue";
+                                    color: Theme.text-muted;
+                                    font-size: Theme.font-size-tiny;
+                                    wrap: word-wrap;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // ======================================================= toast
+        if root.toast-visible : Rectangle {
+            property <length> max-w: min(parent.width - 40px, 640px);
+            width: min(self.max-w, toast-label.preferred-width + 32px);
+            height: toast-label.preferred-height + 20px;
+            x: (parent.width - self.width) / 2;
+            y: parent.height - self.height - 24px;
+            border-radius: 8px;
+            background: root.toast-error ? Theme.danger : Theme.surface-2;
+            border-width: 1px;
+            border-color: root.toast-error ? Theme.danger : Theme.border;
+            drop-shadow-blur: 14px;
+            drop-shadow-color: #00000060;
+            toast-label := Text {
+                x: 16px;
+                width: parent.width - 32px;
+                text: root.toast-text;
+                color: root.toast-error ? #ffffff : Theme.text;
+                wrap: word-wrap;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
+    }
+}

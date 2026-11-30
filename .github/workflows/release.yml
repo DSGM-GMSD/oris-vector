@@ -45,12 +45,8 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             pkg-config \
-            libgtk-3-dev \
-            libwebkit2gtk-4.1-dev \
-            libsoup-3.0-dev \
-            libjavascriptcoregtk-4.1-dev \
-            librsvg2-dev \
-            libxdo-dev
+            libfontconfig1-dev \
+            libxkbcommon-dev
 
       - name: Setup Rust toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -90,6 +86,7 @@ jobs:
           cp "rust/target/release/oris-vector-app${{ matrix.ext }}" "${STAGE}/"
           cp "rust/target/release/oris-vector-cli${{ matrix.ext }}" "${STAGE}/"
           cp LICENSE NOTICE "${STAGE}/"
+          cp rust/crates/oris-vector-app/LICENSE "${STAGE}/LICENSE-GPL-3.0-oris-vector-app"
           cp third_party/inkvec/* "${STAGE}/third_party/inkvec/"
 
           curl -fsSL -o "${STAGE}/restorer_v2_1.onnx" \
@@ -161,6 +158,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ github.event.inputs.tag || github.ref_name }}
+          target_commitish: ${{ github.sha }}
           name: "Oris Vector ${{ github.event.inputs.tag || github.ref_name }} (Windows / Linux / macOS)"
           files: release_assets/*
           body: |
@@ -169,11 +167,11 @@ jobs:
             Self-contained builds powered by **`oris-vector-core`** (`inkvec` + `NAFNetRestorer v2.1` + `NAFNetUpscaler2x` + faithful background preservation + `whole_shapes`).
 
             Each archive includes:
-            - `oris-vector-app` (Native WebView Desktop App with true `viewBox`-camera live `<svg>` DOM, draggable A/B comparator, Side-by-Side view, Bezier curve inspector, Light/Dark themes, Small-Logo 2× Upscaler toggle, and parallel Bulk queue/export)
+            - `oris-vector-app` (Native Rust + Slint desktop app: crisp resvg-rendered live SVG viewport, draggable A/B comparator, Side-by-Side view, Bezier curve & path inspector, Light/Dark themes, Small-Logo 2× Upscaler toggle, native drag & drop, and parallel Bulk queue/export — GPL-3.0-only)
             - `oris-vector-cli` (Native CLI with parallel `--bulk` mode and `--upscale auto|on|off`)
             - `restorer_v2_1.onnx` (`27.75 MB`, Apache-2.0)
             - `upscaler_v1.onnx` (`3.95 MB`, Apache-2.0 — automatic 2× super-resolution & restoration for `<= 192 px` logos)
             - Platform ONNX Runtime `1.24.4` shared library (zero extra install required)
-            - `LICENSE`, `NOTICE`, and `third_party/inkvec/` attributions
+            - `LICENSE`, `NOTICE`, `LICENSE-GPL-3.0-oris-vector-app`, and `third_party/inkvec/` attributions
 
             Unzip/extract and launch `oris-vector-app` directly!

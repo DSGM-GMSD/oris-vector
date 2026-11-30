@@ -1,0 +1,75 @@
+// Oris Vector — design tokens (mirrors the former web UI palette).
+// SPDX-License-Identifier: GPL-3.0-only
+
+export global Theme {
+    in-out property <bool> dark: true;
+
+    out property <color> bg: dark ? #0d1117 : #f6f8fa;
+    out property <color> surface: dark ? #161b22 : #ffffff;
+    out property <color> surface-2: dark ? #1c222b : #f1f4f8;
+    out property <color> control: dark ? #21262d : #eef2f6;
+    out property <color> control-hover: dark ? #2b323b : #e2e8f0;
+    out property <color> border: dark ? #30363d : #d0d7de;
+    out property <color> border-subtle: dark ? #242a32 : #e5e9ef;
+    out property <color> text: dark ? #e6edf3 : #1f2328;
+    out property <color> text-muted: dark ? #8b949e : #59636e;
+    out property <color> accent: dark ? #1f6feb : #0a3b7c;
+    out property <color> accent-hover: dark ? #388bfd : #104e9e;
+    out property <color> accent-text: #ffffff;
+    out property <color> slider-fill: dark ? #388bfd : #c48a14;
+    out property <color> slider-track: dark ? #30363d : #d8dee4;
+    out property <color> danger: dark ? #da3633 : #cf222e;
+    out property <color> ok: dark ? #2ea043 : #1a7f37;
+    out property <color> warn: dark ? #d29922 : #9a6700;
+    out property <color> viewport-bg: dark ? #0b0e14 : #eef2f6;
+    out property <color> amber: #f59e0b;
+    out property <color> inspector: #38bdf8;
+
+    out property <length> radius: 8px;
+    out property <length> font-size: 13px;
+    out property <length> font-size-small: 12px;
+    out property <length> font-size-tiny: 11px;
+}
+
+/// Tracing options shown in the settings sidebar. Rust reads them before every trace.
+export global Opts {
+    in-out property <string> mode: "quality";
+    in-out property <bool> restore: true;
+    in-out property <string> upscale: "auto";
+    in-out property <bool> whiten-paper: false;
+    in-out property <bool> whole-shapes: true;
+    in-out property <bool> monochrome: false;
+    in-out property <bool> no-background: false;
+    in-out property <float> colors: 0;
+    in-out property <float> merge: 0;
+    in-out property <float> precision: 0;
+    in-out property <float> min-area: 0;
+    in-out property <string> editability: "auto";
+    in-out property <bool> harmonize: true;
+    in-out property <bool> detect-strokes: true;
+    in-out property <bool> hypotheses: false;
+    in-out property <float> max-dim: 0;
+
+    // `immediate == false` while a slider is being dragged (debounced re-trace).
+    callback changed(immediate: bool);
+
+    public function reset() {
+        self.mode = "quality";
+        self.restore = true;
+        self.upscale = "auto";
+        self.whiten-paper = false;
+        self.whole-shapes = true;
+        self.monochrome = false;
+        self.no-background = false;
+        self.colors = 0;
+        self.merge = 0;
+        self.precision = 0;
+        self.min-area = 0;
+        self.editability = "auto";
+        self.harmonize = true;
+        self.detect-strokes = true;
+        self.hypotheses = false;
+        self.max-dim = 0;
+        self.changed(true);
+    }
+}

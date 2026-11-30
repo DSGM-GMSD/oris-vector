@@ -1,0 +1,423 @@
+// Oris Vector — small themed building blocks.
+// SPDX-License-Identifier: GPL-3.0-only
+
+import { Theme } from "theme.slint";
+
+/// A 24×24 stroked line icon (Feather/Lucide style), drawn from SVG path commands.
+export component Icon inherits Path {
+    in property <color> color: Theme.text;
+    in property <length> size: 16px;
+    width: size;
+    height: size;
+    viewbox-width: 24;
+    viewbox-height: 24;
+    fill: transparent;
+    stroke: color;
+    stroke-width: 1.8px;
+    stroke-line-cap: round;
+}
+
+export component Btn inherits Rectangle {
+    in property <string> text;
+    // primary | secondary | ghost | danger
+    in property <string> kind: "secondary";
+    in property <bool> enabled: true;
+    in property <bool> small: false;
+    in property <bool> full-width: false;
+    callback clicked;
+
+    height: small ? 26px : 30px;
+    min-width: label.preferred-width + (small ? 20px : 28px);
+    horizontal-stretch: full-width ? 1 : 0;
+    border-radius: 6px;
+    border-width: kind == "ghost" ? 0px : 1px;
+    border-color: kind == "primary" ? Theme.accent : kind == "danger" ? Theme.danger : Theme.border;
+    background: kind == "primary" ? (touch.has-hover && enabled ? Theme.accent-hover : Theme.accent)
+        : kind == "danger" ? (touch.has-hover && enabled ? Theme.danger.brighter(15%) : Theme.danger)
+        : kind == "ghost" ? (touch.has-hover && enabled ? Theme.control : transparent)
+        : (touch.has-hover && enabled ? Theme.control-hover : Theme.control);
+    opacity: enabled ? 1.0 : 0.45;
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-action-default => { if root.enabled { root.clicked(); } }
+
+    label := Text {
+        text: root.text;
+        color: kind == "primary" || kind == "danger" ? Theme.accent-text : Theme.text;
+        font-size: small ? Theme.font-size-small : Theme.font-size;
+        font-weight: 600;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? pointer : default;
+        clicked => { root.clicked(); }
+    }
+}
+
+/// Square icon button used in the top bar and the floating canvas tools.
+export component ToolBtn inherits Rectangle {
+    in property <string> text;
+    in property <string> icon;
+    in property <bool> active: false;
+    in property <bool> bare: false;
+    in property <string> label;
+    callback clicked;
+
+    width: 30px;
+    height: 30px;
+    border-radius: 6px;
+    background: active ? Theme.accent : touch.has-hover ? Theme.control-hover : (bare ? transparent : Theme.control);
+    border-width: bare ? 0px : 1px;
+    border-color: active ? Theme.accent : Theme.border;
+    accessible-role: button;
+    accessible-label: root.label != "" ? root.label : root.text;
+    accessible-action-default => { root.clicked(); }
+
+    if root.icon != "" : Icon {
+        commands: root.icon;
+        color: root.active ? Theme.accent-text : Theme.text;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+    }
+    if root.icon == "" : Text {
+        text: root.text;
+        color: root.active ? Theme.accent-text : Theme.text;
+        font-size: root.text.character-count > 1 ? Theme.font-size-tiny : 16px;
+        font-weight: 600;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+export struct SegOption {
+    value: string,
+    label: string,
+}
+
+export component Segmented inherits Rectangle {
+    in property <[SegOption]> options;
+    in-out property <string> value;
+    in property <length> item-height: 26px;
+    callback selected(value: string);
+
+    height: item-height + 6px;
+    border-radius: 7px;
+    background: Theme.control;
+    border-width: 1px;
+    border-color: Theme.border;
+
+    HorizontalLayout {
+        padding: 2px;
+        spacing: 2px;
+        for opt in root.options : Rectangle {
+            horizontal-stretch: 1;
+            min-width: seg-label.preferred-width + 16px;
+            border-radius: 5px;
+            background: opt.value == root.value ? Theme.accent : (seg-touch.has-hover ? Theme.control-hover : transparent);
+            accessible-role: button;
+            accessible-label: opt.label;
+            accessible-checked: opt.value == root.value;
+
+            seg-label := Text {
+                text: opt.label;
+                color: opt.value == root.value ? Theme.accent-text : Theme.text;
+                font-size: Theme.font-size-small;
+                font-weight: opt.value == root.value ? 600 : 400;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+
+            seg-touch := TouchArea {
+                mouse-cursor: pointer;
+                clicked => {
+                    if root.value != opt.value {
+                        root.value = opt.value;
+                        root.selected(opt.value);
+                    }
+                }
+            }
+        }
+    }
+}
+
+export component ToggleRow inherits Rectangle {
+    in property <string> label;
+    in-out property <bool> checked;
+    callback toggled(checked: bool);
+
+    min-height: 26px;
+    accessible-role: switch;
+    accessible-label: root.label;
+    accessible-checked: root.checked;
+    accessible-action-default => {
+        root.checked = !root.checked;
+        root.toggled(root.checked);
+    }
+
+    HorizontalLayout {
+        spacing: 10px;
+        Text {
+            text: root.label;
+            color: Theme.text;
+            font-size: Theme.font-size-small;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+            overflow: elide;
+        }
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 34px;
+                height: 18px;
+                border-radius: 9px;
+                background: root.checked ? Theme.accent : Theme.slider-track;
+                animate background { duration: 120ms; }
+                Rectangle {
+                    width: 14px;
+                    height: 14px;
+                    y: 2px;
+                    x: root.checked ? parent.width - self.width - 2px : 2px;
+                    border-radius: 7px;
+                    background: #ffffff;
+                    drop-shadow-blur: 2px;
+                    drop-shadow-color: #00000040;
+                    animate x { duration: 120ms; easing: ease-out; }
+                }
+            }
+        }
+    }
+
+    TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            root.checked = !root.checked;
+            root.toggled(root.checked);
+        }
+    }
+}
+
+/// Themed slider that snaps to `step` while dragging.
+export component OSlider inherits Rectangle {
+    in property <float> minimum: 0;
+    in property <float> maximum: 100;
+    in property <float> step: 1;
+    in-out property <float> value;
+    callback changed(value: float);
+    callback released(value: float);
+
+    private property <float> ratio: clamp((root.value - root.minimum) / max(0.0001, root.maximum - root.minimum), 0, 1);
+    private property <length> thumb-size: 14px;
+
+    height: 20px;
+    accessible-role: slider;
+    accessible-value: root.value;
+    accessible-value-minimum: root.minimum;
+    accessible-value-maximum: root.maximum;
+    accessible-value-step: root.step;
+
+    Rectangle {
+        x: root.thumb-size / 2;
+        y: (root.height - self.height) / 2;
+        width: root.width - root.thumb-size;
+        height: 4px;
+        border-radius: 2px;
+        background: Theme.slider-track;
+    }
+    Rectangle {
+        x: root.thumb-size / 2;
+        y: (root.height - self.height) / 2;
+        width: (root.width - root.thumb-size) * root.ratio;
+        height: 4px;
+        border-radius: 2px;
+        background: Theme.slider-fill;
+    }
+    Rectangle {
+        x: (root.width - root.thumb-size) * root.ratio;
+        y: (root.height - self.height) / 2;
+        width: root.thumb-size;
+        height: root.thumb-size;
+        border-radius: root.thumb-size / 2;
+        background: #ffffff;
+        border-width: 2px;
+        border-color: Theme.slider-fill;
+        drop-shadow-blur: touch.has-hover ? 4px : 2px;
+        drop-shadow-color: #00000050;
+    }
+
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        pointer-event(e) => {
+            if e.button == PointerEventButton.left {
+                if e.kind == PointerEventKind.down {
+                    root.set-from-x(self.mouse-x);
+                } else if e.kind == PointerEventKind.up {
+                    root.released(root.value);
+                }
+            }
+        }
+        moved => {
+            if self.pressed {
+                root.set-from-x(self.mouse-x);
+            }
+        }
+    }
+
+    function set-from-x(x: length) {
+        let r = clamp((x - root.thumb-size / 2) / max(1px, root.width - root.thumb-size), 0, 1);
+        let raw = root.minimum + r * (root.maximum - root.minimum);
+        let snapped = clamp(round((raw - root.minimum) / root.step) * root.step + root.minimum, root.minimum, root.maximum);
+        if snapped != root.value {
+            root.value = snapped;
+            root.changed(snapped);
+        }
+    }
+}
+
+export component SliderBlock inherits VerticalLayout {
+    in property <string> label;
+    in property <string> value-text;
+    in property <float> minimum: 0;
+    in property <float> maximum: 100;
+    in property <float> step: 1;
+    in-out property <float> value;
+    callback changed(value: float);
+    callback released(value: float);
+
+    spacing: 4px;
+    HorizontalLayout {
+        Text {
+            text: root.label;
+            color: Theme.text;
+            font-size: Theme.font-size-small;
+            horizontal-stretch: 1;
+        }
+        Text {
+            text: root.value-text;
+            color: Theme.text-muted;
+            font-size: Theme.font-size-small;
+            font-weight: 600;
+            horizontal-alignment: right;
+        }
+    }
+    OSlider {
+        minimum: root.minimum;
+        maximum: root.maximum;
+        step: root.step;
+        value <=> root.value;
+        changed(v) => { root.changed(v); }
+        released(v) => { root.released(v); }
+    }
+}
+
+/// Collapsible section header in the settings sidebar.
+export component PanelHeader inherits Rectangle {
+    in property <string> title;
+    in-out property <bool> open: true;
+    height: 36px;
+    accessible-role: button;
+    accessible-label: root.title;
+    accessible-expanded: root.open;
+    accessible-action-expand => { root.open = !root.open; }
+
+    HorizontalLayout {
+        padding-left: 14px;
+        padding-right: 14px;
+        Text {
+            text: root.title;
+            color: Theme.text-muted;
+            font-size: Theme.font-size-tiny;
+            font-weight: 700;
+            letter-spacing: 0.6px;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+        }
+        Icon {
+            size: 14px;
+            color: Theme.text-muted;
+            y: (parent.height - self.height) / 2;
+            commands: root.open ? "M6 9l6 6 6-6" : "M9 6l6 6-6 6";
+        }
+    }
+    TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.open = !root.open; }
+    }
+}
+
+export component FieldLabel inherits Text {
+    color: Theme.text-muted;
+    font-size: Theme.font-size-tiny;
+    font-weight: 600;
+}
+
+export component Pill inherits Rectangle {
+    in property <string> text;
+    in property <color> tint: Theme.text-muted;
+    height: 22px;
+    min-width: pill-label.preferred-width + 18px;
+    border-radius: 11px;
+    background: root.tint.with-alpha(0.14);
+    border-width: 1px;
+    border-color: root.tint.with-alpha(0.45);
+    pill-label := Text {
+        text: root.text;
+        color: root.tint;
+        font-size: Theme.font-size-tiny;
+        font-weight: 600;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+}
+
+/// Oris brand mark: a Bézier arc with its control handles.
+export component BrandMark inherits Rectangle {
+    width: 26px;
+    height: 26px;
+    border-radius: 6px;
+    background: Theme.text.with-alpha(0.10);
+    Path {
+        width: parent.width;
+        height: parent.height;
+        viewbox-width: 32;
+        viewbox-height: 32;
+        fill: transparent;
+        stroke: Theme.amber;
+        stroke-width: 1.2px;
+        commands: "M9 21 L12 10 M23 21 L20 10";
+    }
+    Path {
+        width: parent.width;
+        height: parent.height;
+        viewbox-width: 32;
+        viewbox-height: 32;
+        fill: transparent;
+        stroke: Theme.text;
+        stroke-width: 2px;
+        stroke-line-cap: round;
+        commands: "M9 21 C11 11 21 11 23 21";
+    }
+    Path {
+        width: parent.width;
+        height: parent.height;
+        viewbox-width: 32;
+        viewbox-height: 32;
+        fill: Theme.text;
+        commands: "M6.7 21 a2.3 2.3 0 1 0 4.6 0 a2.3 2.3 0 1 0 -4.6 0 Z M20.7 21 a2.3 2.3 0 1 0 4.6 0 a2.3 2.3 0 1 0 -4.6 0 Z";
+    }
+    Path {
+        width: parent.width;
+        height: parent.height;
+        viewbox-width: 32;
+        viewbox-height: 32;
+        fill: Theme.amber;
+        commands: "M10.1 10 a1.9 1.9 0 1 0 3.8 0 a1.9 1.9 0 1 0 -3.8 0 Z M18.1 10 a1.9 1.9 0 1 0 3.8 0 a1.9 1.9 0 1 0 -3.8 0 Z";
+    }
+}
