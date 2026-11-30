@@ -179,6 +179,13 @@
                 <input id="opt-restore" type="checkbox" checked>
               </label>
 
+              <div class="field-label" title="Compact 2x NAFNet super-resolution + restoration for small logos (upscaler_v1.onnx)">Small-Logo Upscaler 2×</div>
+              <div class="segmented" data-opt="upscale">
+                <button type="button" data-val="auto" class="active">Auto (≤192)</button>
+                <button type="button" data-val="off">Off</button>
+                <button type="button" data-val="on">On</button>
+              </div>
+
               <label class="toggle-row" title="Clean off-white scanned paper background to pure white (off by default to preserve original colors)">
                 <span>Whiten Scan Paper</span>
                 <input id="opt-whiten-paper" type="checkbox">

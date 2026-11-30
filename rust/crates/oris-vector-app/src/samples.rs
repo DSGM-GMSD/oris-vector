@@ -278,6 +278,25 @@ fn build_bw_compass() -> SampleAsset {
     }
 }
 
+fn build_tiny_logo() -> SampleAsset {
+    // 96x96 JPEG on pastel slate (#e8eef5) to demonstrate automatic 2x super-resolution
+    let mut img = RgbaImage::from_pixel(96, 96, Rgba([0xe8, 0xee, 0xf5, 255]));
+    fill_rounded_rect(&mut img, 12.0, 12.0, 72.0, 72.0, 16.0, Rgba([0x16, 0x2a, 0x45, 255]));
+    fill_ring(&mut img, 48.0, 48.0, 22.0, 6.0, Rgba([0x38, 0xbd, 0xf8, 255]));
+    fill_circle(&mut img, 48.0, 48.0, 9.0, Rgba([0xf5, 0x9e, 0x0b, 255]));
+    fill_capsule(&mut img, 26.0, 72.0, 70.0, 24.0, 2.6, Rgba([0xf8, 0xfa, 0xfc, 255]));
+
+    SampleAsset {
+        name: "Tiny Logo (96px).jpg",
+        bytes: encode_jpeg(&img, 55),
+    }
+}
+
 pub fn build_default_samples() -> Vec<SampleAsset> {
-    vec![build_teal_emblem(), build_sunset_badge(), build_bw_compass()]
+    vec![
+        build_teal_emblem(),
+        build_sunset_badge(),
+        build_bw_compass(),
+        build_tiny_logo(),
+    ]
 }

@@ -22,6 +22,7 @@ pub struct TraceMeta {
     pub height: u32,
     pub route: String,
     pub restored: bool,
+    pub upscaled: bool,
     pub self_ssim: Option<f64>,
     pub elapsed_ms: u64,
     pub svg_bytes: usize,
@@ -71,6 +72,8 @@ pub struct StatusResponse {
     pub version: &'static str,
     pub restorer_available: bool,
     pub weights_path: Option<String>,
+    pub upscaler_available: bool,
+    pub upscaler_weights_path: Option<String>,
     pub items: Vec<ItemSummary>,
     pub bulk: BulkState,
 }
@@ -220,6 +223,11 @@ impl AppState {
             weights_path: self
                 .engine
                 .weights_path()
+                .map(|p| p.to_string_lossy().into_owned()),
+            upscaler_available: self.engine.upscaler_weights_path().is_some(),
+            upscaler_weights_path: self
+                .engine
+                .upscaler_weights_path()
                 .map(|p| p.to_string_lossy().into_owned()),
             items,
             bulk: BulkState {
@@ -488,6 +496,7 @@ fn meta_from_result(vr: &VectorizeResult) -> TraceMeta {
         height: vr.height,
         route: vr.route.clone(),
         restored: vr.restored,
+        upscaled: vr.upscaled,
         self_ssim: vr.self_ssim,
         elapsed_ms: vr.elapsed_ms,
         svg_bytes: vr.svg.len(),
@@ -643,7 +652,7 @@ mod tests {
         let engine = Arc::new(OrisEngine::new(None, None));
         let state = AppState::new(engine, true);
         let st = state.status();
-        assert_eq!(st.items.len(), 3);
+        assert_eq!(st.items.len(), 4);
         assert!(st.items.iter().all(|it| it.is_sample && it.width > 0 && it.height > 0));
     }
 

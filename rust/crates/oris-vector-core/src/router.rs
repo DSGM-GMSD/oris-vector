@@ -3,15 +3,16 @@ use crate::metrics::{
     self_fidelity,
 };
 use crate::restorer::Restorer;
+use crate::upscaler::Upscaler;
 use crate::whole_shapes::{fit_whole_shapes, WholeShapesStats};
-use crate::{OrisOptions, Result, TraceMode, VectorizeResult};
-use image::{DynamicImage, RgbImage, RgbaImage};
+use crate::{OrisOptions, Result, TraceMode, UpscaleMode, VectorizeResult};
+use image::{DynamicImage, GrayImage, Luma, RgbImage, RgbaImage};
 use regex::Regex;
 use std::time::Instant;
 
 const CLEAN_SELF_SSIM: f64 = 0.985;
 const SMALL_CLEAN_SSIM: f64 = 0.94;
-const SMALL_MAX_SIDE: u32 = 192;
+pub(crate) const SMALL_MAX_SIDE: u32 = 192;
 const PRESCREEN_SSIM: f64 = 0.96;
 const LOSSY_PRESCREEN_SSIM: f64 = 0.988;
 const LOSSY_CLEAN_SSIM: f64 = 0.992;
@@ -111,17 +112,71 @@ fn clean_svg_comments(svg: &str) -> String {
     comm.replace_all(&s1, "").into_owned()
 }
 
+fn rgb_with_upscaled_alpha(up_rgb: &RgbImage, orig_rgba: &RgbaImage) -> Vec<u8> {
+    let (ow, oh) = orig_rgba.dimensions();
+    let mut alpha = GrayImage::new(ow, oh);
+    for (x, y, px) in orig_rgba.enumerate_pixels() {
+        alpha.put_pixel(x, y, Luma([px[3]]));
+    }
+    let up_alpha = image::imageops::resize(
+        &alpha,
+        up_rgb.width(),
+        up_rgb.height(),
+        image::imageops::FilterType::CatmullRom,
+    );
+    let mut out = Vec::with_capacity((up_rgb.width() * up_rgb.height() * 4) as usize);
+    for (rgb_px, a_px) in up_rgb.pixels().zip(up_alpha.pixels()) {
+        out.extend_from_slice(&[rgb_px[0], rgb_px[1], rgb_px[2], a_px[0]]);
+    }
+    out
+}
+
 pub fn run_vectorize(
     img: &DynamicImage,
     is_lossy: bool,
     opts: &OrisOptions,
     restorer: Option<&Restorer>,
+    upscaler: Option<&Upscaler>,
 ) -> Result<VectorizeResult> {
     let t0 = Instant::now();
     let rgba_orig: RgbaImage = img.to_rgba8();
     let (w, h) = rgba_orig.dimensions();
     let max_side = w.max(h);
     let flat_rgb = composite_on_white(img);
+
+    // 0) Small-logo 2x Super-Resolution + Restoration route (NAFNetUpscaler2x)
+    let should_upscale = match opts.upscale {
+        UpscaleMode::Off => false,
+        UpscaleMode::On => upscaler.is_some(),
+        UpscaleMode::Auto => upscaler.is_some() && max_side <= SMALL_MAX_SIDE,
+    };
+    if should_upscale {
+        if let Some(up) = upscaler {
+            let up_rgb = up.upscale_rgb_2x(&flat_rgb)?;
+            let (up_w, up_h) = up_rgb.dimensions();
+            let up_rgba = if rgba_has_transparency(img) {
+                rgb_with_upscaled_alpha(&up_rgb, &rgba_orig)
+            } else {
+                rgb_to_rgba_bytes(&up_rgb)
+            };
+            let iv_opts = build_inkvec_opts(opts, up_w.max(up_h), false, false);
+            let traced = inkvec::trace_rgba_restored(&up_rgba, up_w, up_h, &iv_opts)
+                .map_err(|e| crate::Error::Inkvec(e.to_string()))?;
+            let raw_svg = clean_svg_comments(&traced.svg);
+            let ssim = self_fidelity(&raw_svg, &up_rgb, 256).ok().map(|x| x.0);
+            return finish_svg(
+                raw_svg,
+                w,
+                h,
+                "upscaled_2x_inkvec",
+                true,
+                true,
+                ssim,
+                opts,
+                t0,
+            );
+        }
+    }
 
     // 1) Tier 1: Clean direct route (native RGBA preserved)
     if !is_lossy {
@@ -161,7 +216,7 @@ pub fn run_vectorize(
                         CLEAN_SELF_SSIM
                     };
                     if ssim >= need {
-                        return finish_svg(raw_svg, w, h, "clean_inkvec", false, Some(ssim), opts, t0);
+                        return finish_svg(raw_svg, w, h, "clean_inkvec", false, false, Some(ssim), opts, t0);
                     }
                 }
             }
@@ -184,7 +239,7 @@ pub fn run_vectorize(
                     if let Ok((ssim, _)) = self_fidelity(&raw_svg, &flat_rgb, 256) {
                         let tau = if is_lossy { LOSSY_CLEAN_SSIM } else { CLEAN_SELF_SSIM };
                         if ssim >= tau {
-                            return finish_svg(raw_svg, w, h, "clean_inkvec", false, Some(ssim), opts, t0);
+                            return finish_svg(raw_svg, w, h, "clean_inkvec", false, false, Some(ssim), opts, t0);
                         }
                     }
                 }
@@ -234,6 +289,7 @@ pub fn run_vectorize(
                             h,
                             "restored_inkvec",
                             true,
+                            false,
                             Some(ssim),
                             opts,
                             t0,
@@ -265,18 +321,21 @@ pub fn run_vectorize(
             "inkvec_fallback"
         },
         restored_used,
+        false,
         ssim,
         opts,
         t0,
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 fn finish_svg(
     mut svg: String,
     w: u32,
     h: u32,
     route: &str,
     restored: bool,
+    upscaled: bool,
     self_ssim: Option<f64>,
     opts: &OrisOptions,
     t0: Instant,
@@ -297,6 +356,7 @@ fn finish_svg(
         height: h,
         route: route.to_string(),
         restored,
+        upscaled,
         self_ssim,
         whole_shapes: ws,
         elapsed_ms: t0.elapsed().as_millis() as u64,

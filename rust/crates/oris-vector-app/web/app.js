@@ -6,6 +6,7 @@
   const DEFAULT_OPTIONS = {
     mode: 'quality',
     restore: true,
+    upscale: 'auto',
     whiten_paper: false,
     whole_shapes: true,
     monochrome: false,
@@ -142,6 +143,7 @@
       const key = group.dataset.opt;
       let targetVal;
       if (key === 'mode') targetVal = o.mode;
+      else if (key === 'upscale') targetVal = o.upscale;
       else if (key === 'monochrome') targetVal = String(o.monochrome);
       else if (key === 'editability') targetVal = o.editability === null ? 'auto' : String(o.editability);
 
@@ -195,6 +197,7 @@
         const key = group.dataset.opt;
         const val = btn.dataset.val;
         if (key === 'mode') state.options.mode = val;
+        else if (key === 'upscale') state.options.upscale = val;
         else if (key === 'monochrome') state.options.monochrome = val === 'true';
         else if (key === 'editability') state.options.editability = val === 'auto' ? null : val === 'true';
         syncOptionsUI();
@@ -807,12 +810,20 @@
     state.items = data.items || [];
     state.bulkRunning = !!(data.bulk && data.bulk.running);
 
-    if (data.restorer_available) {
+    if (data.restorer_available && data.upscaler_available) {
+      elEngineBadge.textContent = 'NAFNet v2.1 + 2× Ready';
+      elEngineBadge.className = 'status-pill ready';
+      elEngineBadge.title = `${data.weights_path || 'restorer_v2_1.onnx'}\n${data.upscaler_weights_path || 'upscaler_v1.onnx'}`;
+    } else if (data.restorer_available) {
       elEngineBadge.textContent = 'NAFNet v2.1 Ready';
       elEngineBadge.className = 'status-pill ready';
       elEngineBadge.title = data.weights_path || 'restorer_v2_1.onnx';
+    } else if (data.upscaler_available) {
+      elEngineBadge.textContent = 'Upscaler 2× Ready';
+      elEngineBadge.className = 'status-pill ready';
+      elEngineBadge.title = data.upscaler_weights_path || 'upscaler_v1.onnx';
     } else {
-      elEngineBadge.textContent = 'Inkvec Only (No Restorer Weights)';
+      elEngineBadge.textContent = 'Inkvec Only (No ONNX Weights)';
       elEngineBadge.className = 'status-pill warn';
     }
 
@@ -962,7 +973,11 @@
       const kb = (m.svg_bytes / 1024).toFixed(1);
       const ssim = m.self_ssim !== null && m.self_ssim !== undefined ? ` · SSIM ${m.self_ssim.toFixed(3)}` : '';
       elCanvasMeta.textContent = `${dim} · ${kb} KB · ${m.node_count} nodes · ${(m.elapsed_ms / 1000).toFixed(2)}s${ssim}`;
-      elRouteBadge.textContent = m.restored ? `Restored · ${m.route}` : m.route;
+      elRouteBadge.textContent = m.upscaled
+        ? 'Upscaled 2×'
+        : m.restored
+          ? `Restored · ${m.route}`
+          : m.route;
       elRouteBadge.classList.remove('hidden');
     } else {
       elCanvasMeta.textContent = dim;

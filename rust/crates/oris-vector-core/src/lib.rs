@@ -7,6 +7,7 @@
 pub mod metrics;
 pub mod restorer;
 pub mod router;
+pub mod upscaler;
 pub mod whole_shapes;
 
 use image::{DynamicImage, RgbaImage};
@@ -17,6 +18,7 @@ use std::sync::OnceLock;
 use thiserror::Error;
 
 pub use restorer::Restorer;
+pub use upscaler::Upscaler;
 pub use whole_shapes::{fit_whole_shapes, WholeShapesStats};
 
 #[derive(Error, Debug)]
@@ -46,6 +48,15 @@ pub enum TraceMode {
     Fast,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum UpscaleMode {
+    #[default]
+    Auto,
+    On,
+    Off,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct OrisOptions {
     pub colors: Option<u32>,
@@ -61,6 +72,7 @@ pub struct OrisOptions {
     pub detect_strokes: bool,
     pub whiten_paper: bool,
     pub restore: bool,
+    pub upscale: UpscaleMode,
     pub whole_shapes: bool,
     pub keep_aspect: bool,
     pub mode: TraceMode,
@@ -82,6 +94,7 @@ impl Default for OrisOptions {
             detect_strokes: true,
             whiten_paper: false,
             restore: true,
+            upscale: UpscaleMode::Auto,
             whole_shapes: true,
             keep_aspect: true,
             mode: TraceMode::Quality,
@@ -96,16 +109,19 @@ pub struct VectorizeResult {
     pub height: u32,
     pub route: String,
     pub restored: bool,
+    pub upscaled: bool,
     pub self_ssim: Option<f64>,
     pub whole_shapes: WholeShapesStats,
     pub elapsed_ms: u64,
 }
 
-/// Thread-safe engine owning the lazily-loaded `NAFNetRestorer v2.1` ONNX session.
+/// Thread-safe engine owning the lazily-loaded `NAFNetRestorer v2.1` & `NAFNetUpscaler2x` ONNX sessions.
 pub struct OrisEngine {
     weights_path: Option<PathBuf>,
+    upscaler_weights_path: Option<PathBuf>,
     ort_dylib_path: Option<PathBuf>,
     restorer: OnceLock<Option<Restorer>>,
+    upscaler: OnceLock<Option<Upscaler>>,
 }
 
 impl OrisEngine {
@@ -135,17 +151,55 @@ impl OrisEngine {
         cands.into_iter().find(|p| p.exists())
     }
 
+    /// Discover default `upscaler_v1.onnx` if present next to executable or in workspace.
+    pub fn discover_upscaler_weights() -> Option<PathBuf> {
+        if let Ok(p) = std::env::var("UPSCALER_WEIGHTS") {
+            let pb = PathBuf::from(p.trim());
+            if pb.exists() {
+                return Some(pb);
+            }
+        }
+        let mut cands = Vec::new();
+        if let Ok(exe) = std::env::current_exe() {
+            if let Some(dir) = exe.parent() {
+                cands.push(dir.join("upscaler_v1.onnx"));
+                cands.push(dir.join("checkpoints/upscaler-v1/upscaler_v1.onnx"));
+            }
+        }
+        if let Ok(cwd) = std::env::current_dir() {
+            for a in cwd.ancestors().take(4) {
+                cands.push(a.join("checkpoints/upscaler-v1/upscaler_v1.onnx"));
+            }
+        }
+        cands.into_iter().find(|p| p.exists())
+    }
+
     pub fn new(weights_path: Option<PathBuf>, ort_dylib_path: Option<PathBuf>) -> Self {
+        Self::with_upscaler(weights_path, None, ort_dylib_path)
+    }
+
+    pub fn with_upscaler(
+        weights_path: Option<PathBuf>,
+        upscaler_weights_path: Option<PathBuf>,
+        ort_dylib_path: Option<PathBuf>,
+    ) -> Self {
         let wp = weights_path.or_else(Self::discover_weights);
+        let uwp = upscaler_weights_path.or_else(Self::discover_upscaler_weights);
         Self {
             weights_path: wp,
+            upscaler_weights_path: uwp,
             ort_dylib_path,
             restorer: OnceLock::new(),
+            upscaler: OnceLock::new(),
         }
     }
 
     pub fn weights_path(&self) -> Option<&Path> {
         self.weights_path.as_deref()
+    }
+
+    pub fn upscaler_weights_path(&self) -> Option<&Path> {
+        self.upscaler_weights_path.as_deref()
     }
 
     pub fn restorer(&self) -> Result<Option<&Restorer>> {
@@ -161,18 +215,43 @@ impl OrisEngine {
         Ok(self.restorer.get().and_then(|o| o.as_ref()))
     }
 
+    pub fn upscaler(&self) -> Result<Option<&Upscaler>> {
+        if let Some(u) = self.upscaler.get() {
+            return Ok(u.as_ref());
+        }
+        let loaded = match &self.upscaler_weights_path {
+            Some(p) if p.exists() => Some(Upscaler::load(p, self.ort_dylib_path.as_deref())?),
+            Some(p) => return Err(Error::MissingWeights(p.clone())),
+            None => None,
+        };
+        let _ = self.upscaler.set(loaded);
+        Ok(self.upscaler.get().and_then(|o| o.as_ref()))
+    }
+
     pub fn vectorize_image(
         &self,
         img: &DynamicImage,
         is_lossy: bool,
         opts: &OrisOptions,
     ) -> Result<VectorizeResult> {
-        let rst = if opts.restore {
+        let max_side = img.width().max(img.height());
+        let up = match opts.upscale {
+            UpscaleMode::Off => None,
+            UpscaleMode::On => self.upscaler()?,
+            UpscaleMode::Auto => {
+                if !opts.whiten_paper && max_side <= router::SMALL_MAX_SIDE {
+                    self.upscaler().ok().flatten()
+                } else {
+                    None
+                }
+            }
+        };
+        let rst = if opts.restore && up.is_none() {
             self.restorer()?
         } else {
             None
         };
-        router::run_vectorize(img, is_lossy, opts, rst)
+        router::run_vectorize(img, is_lossy, opts, rst, up)
     }
 
     pub fn vectorize_bytes(
@@ -245,6 +324,9 @@ impl OrisEngine {
     {
         if opts.restore {
             let _ = self.restorer();
+        }
+        if opts.upscale != UpscaleMode::Off {
+            let _ = self.upscaler();
         }
         let counter = std::sync::atomic::AtomicUsize::new(0);
         files
@@ -411,10 +493,22 @@ mod tests {
                 clean.put_pixel(x, y, Rgba([20, 90, 200, 255]));
             }
         }
+        let mut opts_clean = OrisOptions::default();
+        opts_clean.upscale = UpscaleMode::Off;
         let r1 = engine
-            .vectorize_rgba(clean.as_raw(), 128, 128, false, &OrisOptions::default())
+            .vectorize_rgba(clean.as_raw(), 128, 128, false, &opts_clean)
             .expect("clean trace");
-        assert!(r1.svg.contains("<svg") && r1.route == "clean_inkvec");
+        assert!(r1.svg.contains("<svg") && r1.route == "clean_inkvec" && !r1.upscaled);
+
+        // 1b) Small 96x96 logo auto-routes through upscaler_v1.onnx if available
+        if engine.upscaler().ok().flatten().is_some() {
+            let small = ImageBuffer::from_pixel(96, 96, Rgba([232u8, 238, 245, 255]));
+            let ru = engine
+                .vectorize_rgba(small.as_raw(), 96, 96, true, &OrisOptions::default())
+                .expect("upscaled trace");
+            assert!(ru.svg.contains("<svg") && ru.route == "upscaled_2x_inkvec" && ru.upscaled);
+            assert_eq!((ru.width, ru.height), (96, 96));
+        }
 
         // 2) Blurred teal-bg JPEG-like image if restorer weights + ORT dll are available
         if engine.restorer().ok().flatten().is_some() {

@@ -1,5 +1,5 @@
 use crate::state::{AppState, DialogKind, DialogResult};
-use oris_vector_core::{OrisOptions, TraceMode};
+use oris_vector_core::{OrisOptions, TraceMode, UpscaleMode};
 use serde::Deserialize;
 use std::io::Read;
 use std::path::PathBuf;
@@ -26,6 +26,7 @@ struct IncomingOptions {
     detect_strokes: Option<bool>,
     whiten_paper: Option<bool>,
     restore: Option<bool>,
+    upscale: Option<UpscaleMode>,
     whole_shapes: Option<bool>,
     keep_aspect: Option<bool>,
     mode: Option<TraceMode>,
@@ -72,6 +73,9 @@ impl From<IncomingOptions> for OrisOptions {
         }
         if let Some(v) = inc.restore {
             opts.restore = v;
+        }
+        if let Some(v) = inc.upscale {
+            opts.upscale = v;
         }
         if let Some(v) = inc.whole_shapes {
             opts.whole_shapes = v;
@@ -471,7 +475,7 @@ mod tests {
         let (ok_status, body) = http_get(srv.port, "/api/status", Some(&state.token));
         assert_eq!(ok_status, 200);
         let v: serde_json::Value = serde_json::from_str(&body).unwrap();
-        assert_eq!(v["items"].as_array().unwrap().len(), 3);
+        assert_eq!(v["items"].as_array().unwrap().len(), 4);
 
         srv.stop();
     }

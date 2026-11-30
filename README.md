@@ -126,7 +126,7 @@ All model and training code is included in `train/` under Apache-2.0:
 ## Native Rust Desktop App (`oris-vector-app`) & Core CLI (`rust/`)
 
 Oris Vector includes a full native Rust workspace with **zero Python runtime**:
-- **`oris-vector-core`** — Embeds `inkvec` in-memory, `restorer_v2_1.onnx` via dynamic `onnxruntime`, faithful background preservation (`whiten_paper = false` default), in-memory `resvg` self-SSIM routing, and pure-Rust `whole_shapes` primitive fitting.
+- **`oris-vector-core`** — Embeds `inkvec` in-memory, `restorer_v2_1.onnx` (`6.88M`), compact `upscaler_v1.onnx` (`1.0M`, `3.95 MB`, automatic 2× super-resolution for `<= 192 px` logos: `+6.4` to `+11.2 dB` PSNR & `Edge F1 0.50 → 0.89` vs Bicubic), faithful background preservation (`whiten_paper = false` default), in-memory `resvg` self-SSIM routing, and pure-Rust `whole_shapes` primitive fitting.
 - **`oris-vector-app`** — Native cross-platform WebView desktop app (`wry` + `tao` + authenticated local Rust backend) with:
   - **Real live `<svg>` DOM** rendering (infinitely crisp zoom, native path hover highlight `#ffd60a`, hide/show individual shapes to inspect layers underneath)
   - Interactive **A/B Split comparator**, **synchronized Side-by-Side** view, Full-Canvas focus mode, Light & Dark themes, and transparency checkerboard

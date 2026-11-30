@@ -75,7 +75,7 @@ jobs:
         with:
           python-version: "3.11"
 
-      - name: Download ONNX Runtime 1.24.4 & restorer_v2_1.onnx
+      - name: Download ONNX Runtime 1.24.4, restorer_v2_1.onnx & upscaler_v1.onnx
         shell: bash
         run: |
           python -m pip install --no-deps onnxruntime==1.24.4
@@ -94,6 +94,8 @@ jobs:
 
           curl -fsSL -o "${STAGE}/restorer_v2_1.onnx" \
             "https://github.com/DSGM-GMSD/oris-vector/releases/download/v0.1.0/restorer_v2_1.onnx"
+          curl -fsSL -o "${STAGE}/upscaler_v1.onnx" \
+            "https://github.com/DSGM-GMSD/oris-vector/releases/download/v0.1.0/upscaler_v1.onnx"
 
           python - << 'PY'
           import os, pathlib, shutil, sysconfig
@@ -145,11 +147,13 @@ jobs:
           path: release_assets
           merge-multiple: true
 
-      - name: Attach standalone restorer_v2_1.onnx & compute SHA256SUMS
+      - name: Attach standalone ONNX weights & compute SHA256SUMS
         run: |
           cd release_assets
           curl -fsSL -o restorer_v2_1.onnx \
             "https://github.com/DSGM-GMSD/oris-vector/releases/download/v0.1.0/restorer_v2_1.onnx"
+          curl -fsSL -o upscaler_v1.onnx \
+            "https://github.com/DSGM-GMSD/oris-vector/releases/download/v0.1.0/upscaler_v1.onnx"
           sha256sum * > SHA256SUMS.txt
           cat SHA256SUMS.txt
 
@@ -162,12 +166,13 @@ jobs:
           body: |
             ## Oris Vector — Prebuilt Desktop GUI & CLI Bundles
 
-            Self-contained builds powered by **`oris-vector-core`** (`inkvec` + `NAFNetRestorer v2.1` + faithful background preservation + `whole_shapes`).
+            Self-contained builds powered by **`oris-vector-core`** (`inkvec` + `NAFNetRestorer v2.1` + `NAFNetUpscaler2x` + faithful background preservation + `whole_shapes`).
 
             Each archive includes:
-            - `oris-vector-app` (Native WebView Desktop App with real live `<svg>` DOM, draggable A/B comparator, Side-by-Side view, Bezier curve inspector, Light/Dark themes, and parallel Bulk queue/export)
-            - `oris-vector-cli` (Native CLI with parallel `--bulk` mode)
+            - `oris-vector-app` (Native WebView Desktop App with true `viewBox`-camera live `<svg>` DOM, draggable A/B comparator, Side-by-Side view, Bezier curve inspector, Light/Dark themes, Small-Logo 2× Upscaler toggle, and parallel Bulk queue/export)
+            - `oris-vector-cli` (Native CLI with parallel `--bulk` mode and `--upscale auto|on|off`)
             - `restorer_v2_1.onnx` (`27.75 MB`, Apache-2.0)
+            - `upscaler_v1.onnx` (`3.95 MB`, Apache-2.0 — automatic 2× super-resolution & restoration for `<= 192 px` logos)
             - Platform ONNX Runtime `1.24.4` shared library (zero extra install required)
             - `LICENSE`, `NOTICE`, and `third_party/inkvec/` attributions
 

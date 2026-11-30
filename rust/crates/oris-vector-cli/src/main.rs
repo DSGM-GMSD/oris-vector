@@ -1,5 +1,5 @@
 use clap::{Parser, ValueEnum};
-use oris_vector_core::{OrisEngine, OrisOptions, TraceMode};
+use oris_vector_core::{OrisEngine, OrisOptions, TraceMode, UpscaleMode};
 use std::path::PathBuf;
 use std::time::Instant;
 
@@ -16,6 +16,23 @@ impl From<CliMode> for TraceMode {
             CliMode::Quality => TraceMode::Quality,
             CliMode::Balanced => TraceMode::Balanced,
             CliMode::Fast => TraceMode::Fast,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, ValueEnum)]
+enum CliUpscale {
+    Auto,
+    On,
+    Off,
+}
+
+impl From<CliUpscale> for UpscaleMode {
+    fn from(u: CliUpscale) -> Self {
+        match u {
+            CliUpscale::Auto => UpscaleMode::Auto,
+            CliUpscale::On => UpscaleMode::On,
+            CliUpscale::Off => UpscaleMode::Off,
         }
     }
 }
@@ -46,6 +63,14 @@ struct Args {
     /// Path to restorer_v2_1.onnx (auto-discovered if omitted)
     #[arg(long)]
     weights: Option<PathBuf>,
+
+    /// Path to upscaler_v1.onnx (auto-discovered if omitted)
+    #[arg(long)]
+    upscaler_weights: Option<PathBuf>,
+
+    /// Small-logo 2x upscaler mode: auto (<=192px), on, or off
+    #[arg(long, value_enum, default_value_t = CliUpscale::Auto)]
+    upscale: CliUpscale,
 
     /// Path to onnxruntime.dll / libonnxruntime.so (auto-discovered if omitted)
     #[arg(long)]
@@ -121,12 +146,13 @@ fn main() {
         detect_strokes: true,
         whiten_paper: args.whiten_paper,
         restore: !args.no_restore,
+        upscale: args.upscale.into(),
         whole_shapes: !args.no_whole_shapes,
         keep_aspect: !args.no_keep_aspect,
         mode: args.mode.into(),
     };
 
-    let engine = OrisEngine::new(args.weights, args.ort_dylib);
+    let engine = OrisEngine::with_upscaler(args.weights, args.upscaler_weights, args.ort_dylib);
 
     if let Some(bulk_dir) = args.bulk {
         if args.threads > 0 {
@@ -191,6 +217,7 @@ fn main() {
         "engine": "oris-vector-rust",
         "route": vr.route,
         "restored": vr.restored,
+        "upscaled": vr.upscaled,
         "width": vr.width,
         "height": vr.height,
         "self_ssim": vr.self_ssim,
