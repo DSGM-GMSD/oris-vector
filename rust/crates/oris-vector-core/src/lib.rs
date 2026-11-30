@@ -144,6 +144,10 @@ impl OrisEngine {
         }
     }
 
+    pub fn weights_path(&self) -> Option<&Path> {
+        self.weights_path.as_deref()
+    }
+
     pub fn restorer(&self) -> Result<Option<&Restorer>> {
         if let Some(r) = self.restorer.get() {
             return Ok(r.as_ref());
@@ -221,13 +225,36 @@ impl OrisEngine {
     where
         F: Fn(usize, &Path, &Result<VectorizeResult>) + Sync,
     {
+        let cancel = std::sync::atomic::AtomicBool::new(false);
+        self.vectorize_batch_cancellable(files, out_dir, opts, &cancel, |done, _idx, inp, res| {
+            on_done(done, inp, res);
+        })
+    }
+
+    /// Vectorize files in parallel with Rayon, stopping before new items when `cancel` is true.
+    pub fn vectorize_batch_cancellable<F>(
+        &self,
+        files: &[PathBuf],
+        out_dir: &Path,
+        opts: &OrisOptions,
+        cancel: &std::sync::atomic::AtomicBool,
+        on_done: F,
+    ) -> Vec<(PathBuf, Result<VectorizeResult>)>
+    where
+        F: Fn(usize, usize, &Path, &Result<VectorizeResult>) + Sync,
+    {
         if opts.restore {
             let _ = self.restorer();
         }
         let counter = std::sync::atomic::AtomicUsize::new(0);
         files
             .par_iter()
-            .map(|inp| {
+            .enumerate()
+            .map(|(idx, inp)| {
+                if cancel.load(std::sync::atomic::Ordering::Relaxed) {
+                    let res = Err(Error::Internal("cancelled".into()));
+                    return (inp.clone(), res);
+                }
                 let res = self.vectorize_file(inp, opts).and_then(|vr| {
                     let stem = inp.file_stem().and_then(|s| s.to_str()).unwrap_or("out");
                     let out_svg = out_dir.join(format!("{stem}.svg"));
@@ -238,11 +265,59 @@ impl OrisEngine {
                     Ok(vr)
                 });
                 let done = counter.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
-                on_done(done, inp, &res);
+                on_done(done, idx, inp, &res);
                 (inp.clone(), res)
             })
             .collect()
     }
+}
+
+/// Expand files and folders (1 sub-level deep) into sorted, deduplicated supported image paths.
+pub fn collect_supported_images(paths: &[PathBuf]) -> Vec<PathBuf> {
+    fn is_supported(p: &Path) -> bool {
+        p.is_file()
+            && p.extension()
+                .and_then(|s| s.to_str())
+                .map(|ext| {
+                    matches!(
+                        ext.to_ascii_lowercase().as_str(),
+                        "png" | "jpg" | "jpeg" | "webp" | "bmp" | "gif"
+                    )
+                })
+                .unwrap_or(false)
+    }
+
+    let mut out = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for p in paths {
+        if is_supported(p) {
+            if seen.insert(p.clone()) {
+                out.push(p.clone());
+            }
+        } else if p.is_dir() {
+            if let Ok(entries) = std::fs::read_dir(p) {
+                for entry in entries.flatten() {
+                    let ep = entry.path();
+                    if is_supported(&ep) {
+                        if seen.insert(ep.clone()) {
+                            out.push(ep);
+                        }
+                    } else if ep.is_dir() {
+                        if let Ok(sub) = std::fs::read_dir(&ep) {
+                            for se in sub.flatten() {
+                                let sp = se.path();
+                                if is_supported(&sp) && seen.insert(sp.clone()) {
+                                    out.push(sp);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    out.sort();
+    out
 }
 
 #[cfg(test)]
@@ -378,5 +453,29 @@ mod tests {
                 px_w
             );
         }
+    }
+
+    #[test]
+    fn test_collect_supported_images() {
+        let base = std::env::temp_dir().join(format!(
+            "oris_collect_test_{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let sub = base.join("nested");
+        std::fs::create_dir_all(&sub).unwrap();
+        let f_png = base.join("a.png");
+        let f_jpg = sub.join("b.jpg");
+        let f_txt = base.join("ignore.txt");
+        std::fs::write(&f_png, b"1").unwrap();
+        std::fs::write(&f_jpg, b"2").unwrap();
+        std::fs::write(&f_txt, b"3").unwrap();
+
+        let got = collect_supported_images(&[base.clone(), f_png.clone()]);
+        assert_eq!(got.len(), 2);
+        assert!(got.contains(&f_png) && got.contains(&f_jpg));
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

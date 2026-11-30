@@ -118,19 +118,28 @@ All model and training code is included in `train/` under Apache-2.0:
 
 ---
 
-## Native Rust Core & CLI (`rust/`)
+## Native Rust Desktop App (`oris-vector-app`) & Core CLI (`rust/`)
 
-Oris Vector now includes a native Rust workspace (`rust/crates/oris-vector-core` + `oris-vector-cli`) that embeds **`inkvec` in-memory**, **`restorer_v2_1.onnx`** via dynamic `onnxruntime`, faithful background preservation (`whiten_paper = false` default), in-memory `resvg` self-SSIM routing, pure-Rust `whole_shapes` fitting, and **Rayon parallel `--bulk` batch processing** — with zero Python runtime or temp files.
+Oris Vector includes a full native Rust workspace with **zero Python runtime**:
+- **`oris-vector-core`** — Embeds `inkvec` in-memory, `restorer_v2_1.onnx` via dynamic `onnxruntime`, faithful background preservation (`whiten_paper = false` default), in-memory `resvg` self-SSIM routing, and pure-Rust `whole_shapes` primitive fitting.
+- **`oris-vector-app`** — Native cross-platform desktop GUI (`egui` / `eframe`) inspired by VTracer with:
+  - Interactive **Side-by-Side** & **Split-Wipe** comparison slider, zoom/pan, and transparency checkerboard
+  - All tuning sliders (`colors`, `precision`, `min_area`, `merge`, `Quality/Balanced/Fast`, `AI Restorer`, `--whiten-paper` opt-in, `--no-background`, `whole_shapes`, `hypotheses`)
+  - **Drag-and-drop Bulk Queue** for folders/multi-file parallel vectorization with live progress bar, cancel button, and one-click preview
+- **`oris-vector-cli`** — Single-file & Rayon parallel `--bulk` CLI.
 
 ### Build & Run (Rust)
 ```bash
 cd rust
 cargo build --release --workspace
 
-# Single file
+# Launch Desktop GUI
+./target/release/oris-vector-app
+
+# Single file CLI
 ./target/release/oris-vector-cli ../input.png -o ../output.svg --weights ../checkpoints/restorer-v2/restorer_v2_1.onnx
 
-# Parallel bulk folder processing
+# Parallel bulk folder CLI
 ./target/release/oris-vector-cli --bulk ./input_folder -o ./output_svgs --weights ../checkpoints/restorer-v2/restorer_v2_1.onnx
 ```
 *(Requires `onnxruntime.dll` / `libonnxruntime.so` next to the binary or via `--ort-dylib` / `ORT_DYLIB_PATH`.)*
@@ -159,8 +168,8 @@ cd rust && cargo test --workspace
 
 ## Roadmap
 
-1. **Shared Rust Engine Crate (`oris-vector-core`)** — ✅ **Done** (`rust/crates/oris-vector-core` + `oris-vector-cli`).
-2. **Desktop Bulk Vectorizer App** — Open-source cross-platform native `egui` GUI inspired by VTracer with drag-and-drop preview & parallel bulk folder export powered by `oris-vector-core`.
+1. **Shared Rust Engine Crate (`oris-vector-core` + CLI)** — ✅ **Done** (`rust/crates/oris-vector-core` + `oris-vector-cli`).
+2. **Desktop Bulk Vectorizer App (`oris-vector-app`)** — ✅ **Done** (`rust/crates/oris-vector-app`: native `egui`/`eframe` VTracer-style UI + drag-and-drop parallel bulk queue).
 3. **TraceDraw Bitmap Tracer Integration** — Upgrade [tracedraw/tracedraw](https://github.com/tracedraw/tracedraw)'s *Trace Bitmap* engine while preserving all editor adjustment controls.
 
 ---

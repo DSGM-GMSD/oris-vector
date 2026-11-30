@@ -3,6 +3,7 @@ resolver = "2"
 members = [
     "crates/oris-vector-core",
     "crates/oris-vector-cli",
+    "crates/oris-vector-app",
 ]
 
 [workspace.package]
