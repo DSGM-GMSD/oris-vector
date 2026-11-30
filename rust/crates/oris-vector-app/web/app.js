@@ -26,6 +26,7 @@
     activeId: null,
     imgW: 0,
     imgH: 0,
+    svgViewBox: { x: 0, y: 0, w: 1, h: 1 },
     zoom: 1,
     panX: 0,
     panY: 0,
@@ -281,10 +282,38 @@
   }
 
   function applyTransform() {
-    const t = `translate(${state.panX}px, ${state.panY}px) scale(${state.zoom})`;
-    elWorldSvg.style.transform = t;
-    elWorldRaster.style.transform = t;
     elZoomReadout.textContent = `${Math.round(state.zoom * 100)}%`;
+    if (!state.imgW || !state.imgH) return;
+
+    const t = `translate(${state.panX}px, ${state.panY}px) scale(${state.zoom})`;
+    elWorldRaster.style.transform = t;
+    elSourceImg.classList.toggle('pixelated', state.zoom >= 2);
+
+    const paneRect = getActivePaneRect();
+    const paneW = Math.max(1, Math.round(paneRect.width));
+    const paneH = Math.max(1, Math.round(paneRect.height));
+    const vb = state.svgViewBox;
+    const scaleX = vb.w / state.imgW;
+    const scaleY = vb.h / state.imgH;
+    const camX = vb.x + (-state.panX / state.zoom) * scaleX;
+    const camY = vb.y + (-state.panY / state.zoom) * scaleY;
+    const camW = (paneW / state.zoom) * scaleX;
+    const camH = (paneH / state.zoom) * scaleY;
+    const camBox = `${camX} ${camY} ${camW} ${camH}`;
+
+    const cameraSvg = $('live-svg-camera');
+    if (cameraSvg) {
+      cameraSvg.setAttribute('viewBox', camBox);
+      cameraSvg.setAttribute('width', String(paneW));
+      cameraSvg.setAttribute('height', String(paneH));
+      cameraSvg.setAttribute('preserveAspectRatio', 'none');
+    }
+
+    elInspectorOverlay.setAttribute('viewBox', camBox);
+    elInspectorOverlay.setAttribute('width', String(paneW));
+    elInspectorOverlay.setAttribute('height', String(paneH));
+    elInspectorOverlay.setAttribute('preserveAspectRatio', 'none');
+
     renderInspectorOverlay();
   }
 
@@ -421,6 +450,17 @@
     applyViewMode();
   });
 
+  function parseViewBox(svgEl, fallbackW, fallbackH) {
+    const raw = svgEl.getAttribute('viewBox');
+    if (raw) {
+      const nums = raw.trim().split(/[\s,]+/).map(Number);
+      if (nums.length === 4 && nums.every(Number.isFinite) && nums[2] > 0 && nums[3] > 0) {
+        return { x: nums[0], y: nums[1], w: nums[2], h: nums[3] };
+      }
+    }
+    return { x: 0, y: 0, w: Math.max(1, fallbackW), h: Math.max(1, fallbackH) };
+  }
+
   // Live SVG Mounting & Inspector
   function mountSvg(svgText) {
     clearSelectedShape();
@@ -433,21 +473,29 @@
     if (!root || root.nodeName.toLowerCase() !== 'svg') return;
 
     const adopted = document.importNode(root, true);
-    if (!adopted.getAttribute('viewBox') && state.imgW && state.imgH) {
-      adopted.setAttribute('viewBox', `0 0 ${state.imgW} ${state.imgH}`);
-    }
-    adopted.setAttribute('width', String(state.imgW));
-    adopted.setAttribute('height', String(state.imgH));
-    adopted.style.width = `${state.imgW}px`;
-    adopted.style.height = `${state.imgH}px`;
-    adopted.style.display = 'block';
-    elSvgHost.appendChild(adopted);
+    const vb = parseViewBox(adopted, state.imgW, state.imgH);
+    state.svgViewBox = vb;
 
-    elInspectorOverlay.setAttribute('viewBox', adopted.getAttribute('viewBox') || `0 0 ${state.imgW} ${state.imgH}`);
-    elInspectorOverlay.setAttribute('width', String(state.imgW));
-    elInspectorOverlay.setAttribute('height', String(state.imgH));
-    elInspectorOverlay.style.width = `${state.imgW}px`;
-    elInspectorOverlay.style.height = `${state.imgH}px`;
+    adopted.setAttribute('x', String(vb.x));
+    adopted.setAttribute('y', String(vb.y));
+    adopted.setAttribute('width', String(vb.w));
+    adopted.setAttribute('height', String(vb.h));
+    adopted.setAttribute('viewBox', `${vb.x} ${vb.y} ${vb.w} ${vb.h}`);
+    adopted.setAttribute('overflow', 'hidden');
+    adopted.removeAttribute('style');
+
+    const ns = 'http://www.w3.org/2000/svg';
+    const cameraSvg = document.createElementNS(ns, 'svg');
+    cameraSvg.id = 'live-svg-camera';
+    cameraSvg.setAttribute('xmlns', ns);
+    cameraSvg.setAttribute('preserveAspectRatio', 'none');
+    cameraSvg.style.width = '100%';
+    cameraSvg.style.height = '100%';
+    cameraSvg.style.display = 'block';
+    cameraSvg.appendChild(adopted);
+    elSvgHost.appendChild(cameraSvg);
+
+    applyTransform();
   }
 
   function setInspectorMode(on) {
@@ -522,11 +570,12 @@
     const el = state.selectedEl;
     if (!el || !elSvgHost.contains(el)) return;
 
-    const svgEl = elSvgHost.querySelector('svg');
+    const svgEl = $('live-svg-camera') || elSvgHost.querySelector('svg');
     if (!svgEl) return;
 
     const ns = 'http://www.w3.org/2000/svg';
-    const invScale = 1 / Math.max(0.05, state.zoom);
+    const vbScale = state.svgViewBox.w / Math.max(1, state.imgW);
+    const invScale = vbScale / Math.max(0.05, state.zoom);
 
     try {
       const bb = el.getBBox();
@@ -869,9 +918,8 @@
     elActiveFilename.title = item.name;
     state.imgW = item.width;
     state.imgH = item.height;
+    state.svgViewBox = { x: 0, y: 0, w: item.width, h: item.height };
 
-    elWorldSvg.style.width = `${item.width}px`;
-    elWorldSvg.style.height = `${item.height}px`;
     elWorldRaster.style.width = `${item.width}px`;
     elWorldRaster.style.height = `${item.height}px`;
     elSourceImg.width = item.width;
