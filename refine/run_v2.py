@@ -213,8 +213,15 @@ def run_v2(
     from refine.inkvec_trace import self_fidelity as _self_fid, trace_full
 
     lossy = ("--lossy", "on") if restored else ()
-    # No time limit: this is the last route, as in Rust (a large photo can take minutes).
-    svg = trace_full(dirty, Path(flat_dir.name) / "fallback.svg", extra=(*lossy, *inkvec_extra), timeout=None)
+    tier2_svg = Path(flat_dir.name) / "restored_direct.svg"
+    if restored and tier2_svg.exists():
+        # Tier 2 traced this same image with these same options and missed its gate:
+        # reuse that trace instead of making it again (Inkvec is deterministic).
+        svg = tier2_svg.read_text(encoding="utf-8")
+        meta["reused_tier2"] = True
+    else:
+        # No time limit: this is the last route, as in Rust (a large photo can take minutes).
+        svg = trace_full(dirty, Path(flat_dir.name) / "fallback.svg", extra=(*lossy, *inkvec_extra), timeout=None)
     meta["route"] = "restored_fallback" if restored else "inkvec_fallback"
     try:
         meta["self_fidelity"] = _self_fid(svg, dirty)

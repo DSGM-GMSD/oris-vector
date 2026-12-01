@@ -261,6 +261,9 @@ pub fn run_vectorize(
         flat_rgb.clone()
     };
 
+    // A Tier 2 trace that misses its gate is the very trace Tier 3 would make (same
+    // image, same options), so it is kept and reused instead of tracing twice.
+    let mut tier2_trace: Option<(String, Option<f64>)> = None;
     if restored_used {
         let es = edge_spread(&work_rgb);
         let (es_lim, need_ssim) = if orig_es < 3.5 {
@@ -273,36 +276,42 @@ pub fn run_vectorize(
             let iv_opts = build_inkvec_opts(opts, max_side, false, false);
             if let Ok(traced) = inkvec::trace_rgba_restored(&work_rgba, w, h, &iv_opts) {
                 let raw_svg = clean_svg_comments(&traced.svg);
-                if let Ok((ssim, _)) = self_fidelity(&raw_svg, &work_rgb, 256) {
-                    if ssim >= need_ssim {
-                        return finish_svg(
-                            raw_svg,
-                            w,
-                            h,
-                            "restored_inkvec",
-                            true,
-                            false,
-                            Some(ssim),
-                            opts,
-                            t0,
-                        );
-                    }
+                let ssim = self_fidelity(&raw_svg, &work_rgb, 256).ok().map(|x| x.0);
+                if ssim.is_some_and(|v| v >= need_ssim) {
+                    return finish_svg(
+                        raw_svg,
+                        w,
+                        h,
+                        "restored_inkvec",
+                        true,
+                        false,
+                        ssim,
+                        opts,
+                        t0,
+                    );
                 }
+                tier2_trace = Some((raw_svg, ssim));
             }
         }
     }
 
     // 3) Fallback: Inkvec quality trace on restored (or flat) RGB
-    let work_rgba = rgb_to_rgba_bytes(&work_rgb);
-    let iv_opts = build_inkvec_opts(opts, max_side, false, false);
-    let traced = if restored_used {
-        inkvec::trace_rgba_restored(&work_rgba, w, h, &iv_opts)
-    } else {
-        inkvec::trace_rgba(&work_rgba, w, h, &iv_opts)
-    }
-    .map_err(|e| crate::Error::Inkvec(e.to_string()))?;
-    let raw_svg = clean_svg_comments(&traced.svg);
-    let ssim = self_fidelity(&raw_svg, &work_rgb, 256).ok().map(|x| x.0);
+    let (raw_svg, ssim) = match tier2_trace {
+        Some(t) => t,
+        None => {
+            let work_rgba = rgb_to_rgba_bytes(&work_rgb);
+            let iv_opts = build_inkvec_opts(opts, max_side, false, false);
+            let traced = if restored_used {
+                inkvec::trace_rgba_restored(&work_rgba, w, h, &iv_opts)
+            } else {
+                inkvec::trace_rgba(&work_rgba, w, h, &iv_opts)
+            }
+            .map_err(|e| crate::Error::Inkvec(e.to_string()))?;
+            let raw_svg = clean_svg_comments(&traced.svg);
+            let ssim = self_fidelity(&raw_svg, &work_rgb, 256).ok().map(|x| x.0);
+            (raw_svg, ssim)
+        }
+    };
     finish_svg(
         raw_svg,
         w,
