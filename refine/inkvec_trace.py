@@ -56,7 +56,7 @@ def snap_fills(svg: str, palette: Sequence[str]) -> str:
     """Every fill/stop colour -> the nearest palette colour (Lab distance)."""
     if not palette:
         return svg
-    from refine.subpixel_trace import rgb2lab
+    from refine.image_stats import rgb2lab
 
     plab = rgb2lab(np.array([[_hex2rgb(p) for p in palette]], dtype=np.float64))[0]
 
@@ -226,7 +226,7 @@ def try_clean_route(
         es = 0.0
         ns = 0.0
         if not is_lossy:
-            from refine.subpixel_trace import edge_spread, estimate_noise
+            from refine.image_stats import edge_spread, estimate_noise
 
             has_alpha = (
                 im_orig.mode in ("RGBA", "LA", "PA")
@@ -314,14 +314,14 @@ def try_restored_direct(
 ) -> tuple[str, dict[str, Any]] | None:
     """Tier 2: Direct Inkvec Quality (--lossy on) after restorer on crisp/recovered inputs.
 
-    Skips subpixel_trace's MedianFilter/interior-dilation so fine typography, thin
+    Traces the restored pixels as they are, so fine typography, thin
     outlines (e.g. 736 px logos) and smooth gradients survive intact. Tinted, coloured
     or grey grounds are traced as they look (PLAN.md, "Principio rector").
     """
     if not available():
         return None
     try:
-        from refine.subpixel_trace import edge_spread
+        from refine.image_stats import edge_spread
 
         im = Image.open(restored_png).convert("RGB")
         es = edge_spread(im)

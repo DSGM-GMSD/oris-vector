@@ -18,8 +18,8 @@ ROOT = Path(__file__).resolve().parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-# Prefer local bin/ (and vtracer1/bin if present) on PATH
-_path_parts = [str(ROOT / "bin"), str(ROOT / "vtracer1" / "bin"), str(Path.home() / ".cargo" / "bin")]
+# Prefer local bin/ on PATH
+_path_parts = [str(ROOT / "bin"), str(Path.home() / ".cargo" / "bin")]
 os.environ["PATH"] = os.pathsep.join(_path_parts) + os.pathsep + os.environ.get("PATH", "")
 
 
@@ -44,7 +44,6 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--sketch", action="store_true", help="Illumination-normalized mode for photographed sketches")
     p.add_argument("--sketch-strokes", action="store_true", help="Sketch mode emitting centreline strokes")
     p.add_argument("--sr", action="store_true", help="4x super-resolution pre-pass (when SR model is installed)")
-    p.add_argument("--refine", action="store_true", help="Differentiable polish pass on Tier 3 colorful outputs")
     p.add_argument("--no-restore", action="store_true", help="Skip NAFNetRestorer pre-pass")
     p.add_argument("--download-weights", action="store_true", help="Download restorer_v2_1.onnx from GitHub Releases and exit")
     args = p.parse_args(argv)
@@ -91,7 +90,6 @@ def main(argv: list[str] | None = None) -> None:
     meta = run_v2(
         src,
         args.out,
-        refine=args.refine,
         sr=args.sr,
         restore=False if args.no_restore else None,
         sketch=args.sketch,

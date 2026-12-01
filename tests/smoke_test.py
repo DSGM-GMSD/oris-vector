@@ -22,8 +22,7 @@ def test_imports_and_model() -> None:
     import refine.inkvec_trace  # noqa: F401
     import refine.restorer  # noqa: F401
     import refine.whole_shapes  # noqa: F401
-    import refine.content_route  # noqa: F401
-    import refine.subpixel_trace  # noqa: F401
+    import refine.image_stats  # noqa: F401
 
     try:
         import torch

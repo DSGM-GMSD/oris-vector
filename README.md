@@ -56,8 +56,8 @@ Oris Vector uses a **3-tier pixel-only router** (`refine/run_v2.py`) so clean fi
    - Adaptive CPU tiling (`256 / 512 / 384 / 512`) eliminates redundant 4-tile overlap on `257–512 px` rasters.
 3. **Tier 2 — Restored Direct Inkvec (`try_restored_direct`):**
    If the restored raster reaches crisp edge spread (`< 2.6`) and high self-fidelity, it goes directly to Inkvec Quality mode (preserving thin outlines, typography, smooth gradients, and faithful colored grounds while skipping `--editability` superlinear overhead on `>300 px` complex scenes).
-4. **Tier 3 — Sub-pixel Coverage Fallback (`refine/subpixel_trace.py`):**
-   Handles extreme blur via K-means palette extraction, anti-edge-spill ink assignment, and `2×` smooth coverage tracing.
+4. **Tier 3 — Restored Inkvec Fallback (`restored_fallback`):**
+   Anything that passes neither gate is traced by Inkvec on the restored raster (`--lossy on`), with no fidelity gate — the same route as the Rust core. It replaced the former sub-pixel coverage trace, which simplified away the drawing on real detailed input (photographed signs, scans): in a blind A/B on 40 real images, the Rust core (already on this route) won 14 of the 15 pairs where Python had taken the sub-pixel trace, with 1 tie.
 5. **Post-pass — Geometric Primitives (`refine/whole_shapes.py`):**
    MDL-gated replacement of polygonal/bezier approximations with analytic `<rect>`, `<circle>`, **rotated `<ellipse>`** (normalized algebraic fit + exact Newton distance check), **concentric stroked frames** (`<rect [rx] fill="none" stroke=...>` / `<circle>`), regular polygons, and stars.
 

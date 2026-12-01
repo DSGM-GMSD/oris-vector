@@ -1,20 +1,15 @@
 #!/usr/bin/env python3
-"""Runner v2 (2026-11-18) — pixel-only routing, structure-first engines.
+"""Runner v2 — pixel-only routing, three tiers, same order as the Rust core.
 
-    dirty raster
-      └─ content_route (pixels only, no filename hints)
-           ├─ near-mono (stroke / fill / duotone icons)
-           │     TinyUNet fill-init -> vtracer 1.0 cutout, duotone palette
-           │     (+ measured duotone tint), --simplify 1.0, dark fills recoloured
-           │     to the measured ink when it can be measured
-           └─ colourful (logos, flat illustrations, geometric art)
-                 sub-pixel trace: interior palette -> coverage fields ->
-                 4x smooth label map -> vtracer 1.0 cutout + palette, --simplify 2
-                 (+ optional differentiable refinement, CPU, gated)
+    raster
+      ├─ Tier 1  clean input -> Inkvec on the input itself (self-SSIM gate)
+      ├─ restorer (NAFNetRestorer v2.1) when the input is not clean
+      ├─ Tier 2  restored -> Inkvec Quality, --lossy on (edge-spread + self-SSIM gate)
+      └─ Tier 3  restored (or flattened) -> Inkvec, --lossy on, no gate
+    then whole_shapes (MDL-gated primitives).
 
-Measured on val90 + logo10 + hold120: refine/V2_RESULTS.md.
-The locked September runner (refine/run_default.py) is untouched and still
-available as `vectorize.py --engine locked`.
+The background is traced as it looks (PLAN.md, "Principio rector").
+Measurements: refine/V2_RESULTS.md and the lab's bench reports.
 """
 from __future__ import annotations
 
@@ -36,7 +31,7 @@ if str(ROOT) not in sys.path:
 import os  # noqa: E402
 
 os.environ["PATH"] = os.pathsep.join(
-    [str(ROOT / "vtracer1" / "bin"), str(Path.home() / ".cargo" / "bin"), os.environ.get("PATH", "")]
+    [str(ROOT / "bin"), str(Path.home() / ".cargo" / "bin"), os.environ.get("PATH", "")]
 )
 
 
@@ -96,10 +91,6 @@ CLEAN_ROUTE = True
 RESTORE = True
 
 
-# After restorer.onnx, route near-mono icons through subpixel_trace (max_colors=3)
-# instead of TinyUNet init-fill, avoiding the double-NN wavy-edge + #101010 artefact
-# (bench_v6 heavy: simple-icons 0.743 -> 0.976, material 0.839 -> 0.985, lucide 0.957 -> 0.958).
-MONO_POST_RESTORE_SP = True
 # Optional 4x MambaIRv2 super-resolution pre-pass (refine/sr.py, Apache-2.0); off by
 # default on CPU (~30-60s/image), enable via --sr for small/low-res logos.
 SR = False
@@ -118,35 +109,10 @@ def _apply_whole_shapes(svg: str) -> tuple[str, dict[str, int]]:
         return svg, {}
 
 
-def _split_subpixel_extra(inkvec_extra: tuple[str, ...]) -> tuple[int | None, tuple[str, ...]]:
-    """Extract `--colors N` as `max_colors` for subpixel_trace; forward remaining flags to Inkvec."""
-    max_colors: int | None = None
-    fwd: list[str] = []
-    i = 0
-    while i < len(inkvec_extra):
-        tok = inkvec_extra[i]
-        if tok == "--colors" and i + 1 < len(inkvec_extra):
-            try:
-                max_colors = max(2, int(inkvec_extra[i + 1]))
-            except ValueError:
-                pass
-            i += 2
-            continue
-        fwd.append(tok)
-        i += 1
-    return max_colors, tuple(fwd)
-
-
 def run_v2(
     dirty: Path,
     out_svg: Path,
     *,
-    refine: bool = False,
-    geometry: str = "sp",
-    mono_simplify: float | None = 1.0,
-    color_simplify: float | None = 2.0,
-    color_hierarchical: str = "stacked",
-    color_sigma: float = 1.4,
     keep_aspect: bool = True,
     clean_route: bool | None = None,
     restore: bool | None = None,
@@ -155,8 +121,7 @@ def run_v2(
     sketch_strokes: bool = False,
     inkvec_extra: tuple[str, ...] = (),
 ) -> dict[str, Any]:
-    from refine.content_route import content_route
-    from refine.subpixel_trace import edge_spread as _edge_spread, subpixel_trace
+    from refine.image_stats import edge_spread as _edge_spread
 
     t0 = time.time()
     raw_input = Path(dirty)
@@ -216,10 +181,6 @@ def run_v2(
         if _rs_ok():
             dirty = restore_png(dirty, Path(flat_dir.name) / "restored.png")
             restored = True
-    dec = content_route(dirty)
-    is_mono_post_restore = restored and MONO_POST_RESTORE_SP and (
-        dec["route"] != "colorful" or dec["kind"] == "sharp_mono"
-    )
     # Tier 2: crisp/web inputs after restorer.onnx (not heavy blur, not tinted paper)
     # go directly to Inkvec Quality (--lossy on --editability --simplify-faint --minify)
     # at native resolution, preserving small typography, 1-2 px outlines and gradients.
@@ -236,81 +197,28 @@ def run_v2(
             out_svg.write_text(svg, encoding="utf-8")
             from score.structure import svg_counts
 
-            rname = "near_mono_restored_inkvec" if is_mono_post_restore else "colorful_restored_inkvec"
-            return {"engine": "v2", "kind": dec["kind"], "route": rname,
+            return {"engine": "v2", "route": "restored_inkvec",
                     "restored": True, "sr": used_sr, "self_fidelity": rd[1], "whole_shapes": ws,
                     "svg": str(out_svg), "counts": svg_counts(svg),
                     "elapsed_sec": round(time.time() - t0, 2)}
-    meta: dict[str, Any] = {"engine": "v2", "kind": dec["kind"],
-                            "features": {k: round(v, 4) for k, v in dec["features"].items()}}
+    # Tier 3: Inkvec on the restored (or flattened) image, without a fidelity gate,
+    # as the Rust core does (router.rs "restored_fallback"). The former sub-pixel /
+    # TinyUNet paths lost the drawing on real detailed input (bench_real, blind A/B
+    # 2026-11-30: Rust 14 / Python 0 / ties 1 where Python took them).
+    meta: dict[str, Any] = {"engine": "v2"}
     if cr is not None:
         meta["clean_check"] = cr[1]
     meta["restored"] = restored
     meta["sr"] = used_sr
-    sp_max_colors, sp_extra = _split_subpixel_extra(inkvec_extra)
-    with tempfile.TemporaryDirectory() as td:
-        tmp = Path(td) / "out.svg"
-        if dec["route"] == "colorful" and not is_mono_post_restore:  # colourful art, or un-restored sharp mono
-            if geometry == "openvec":
-                from refine.engine_v2 import openvec_on_clean
+    from refine.inkvec_trace import self_fidelity as _self_fid, trace_full
 
-                meta["trace"] = openvec_on_clean(dirty, tmp, size=256)
-                meta["route"] = "colorful_openvec"
-            else:
-                import refine.subpixel_trace as _st
-
-                # After the restorer our colour model adds nothing (bench_v6 heavy,
-                # n=129: SSIM +0.001 [-0.000, +0.002] without it), so it only runs
-                # when the restorer did not.
-                _cm = _st.CLEAN_MODEL
-                if restored:
-                    _st.CLEAN_MODEL = "off"
-                try:
-                    meta["trace"] = subpixel_trace(dirty, tmp, simplify=color_simplify,
-                                                   hierarchical=color_hierarchical, sigma=color_sigma,
-                                                   max_colors=sp_max_colors, extra_args=sp_extra)
-                finally:
-                    _st.CLEAN_MODEL = _cm
-                meta["route"] = "colorful_subpixel"
-            svg = tmp.read_text(encoding="utf-8")
-            if refine:
-                from refine.diff_refine import refine_svg
-
-                svg, meta["refine"] = refine_svg(svg, dirty)
-        elif is_mono_post_restore:
-            import refine.subpixel_trace as _st
-
-            _cm = _st.CLEAN_MODEL
-            _st.CLEAN_MODEL = "off"
-            try:
-                meta["trace"] = subpixel_trace(dirty, tmp, simplify=color_simplify,
-                                               hierarchical=color_hierarchical, sigma=color_sigma,
-                                               max_colors=sp_max_colors if sp_max_colors is not None else 3,
-                                               extra_args=sp_extra)
-            finally:
-                _st.CLEAN_MODEL = _cm
-            meta["route"] = "near_mono_subpixel"
-            svg = tmp.read_text(encoding="utf-8")
-        else:
-            try:
-                from refine.engine_v2 import near_mono_v2
-
-                meta["trace"] = near_mono_v2(dirty, tmp, simplify=mono_simplify)
-                meta["route"] = "near_mono_fillinit"
-            except ImportError:
-                import refine.subpixel_trace as _st
-
-                _cm = _st.CLEAN_MODEL
-                _st.CLEAN_MODEL = "off"
-                try:
-                    meta["trace"] = subpixel_trace(dirty, tmp, simplify=color_simplify,
-                                                   hierarchical=color_hierarchical, sigma=color_sigma,
-                                                   max_colors=sp_max_colors if sp_max_colors is not None else 3,
-                                                   extra_args=sp_extra)
-                finally:
-                    _st.CLEAN_MODEL = _cm
-                meta["route"] = "near_mono_subpixel"
-            svg = tmp.read_text(encoding="utf-8")
+    lossy = ("--lossy", "on") if restored else ()
+    svg = trace_full(dirty, Path(flat_dir.name) / "fallback.svg", extra=(*lossy, *inkvec_extra))
+    meta["route"] = "restored_fallback" if restored else "inkvec_fallback"
+    try:
+        meta["self_fidelity"] = _self_fid(svg, dirty)
+    except Exception:  # noqa: BLE001
+        pass
     flat_dir.cleanup()
     svg, ws = _apply_whole_shapes(svg)
     meta["whole_shapes"] = ws
@@ -326,27 +234,25 @@ def run_v2(
 
 # ---------------------------------------------------------------- bench engines
 
-def _mk(refine: bool, geometry: str = "sp", source: str = "dirty_path", sr: bool = False):
+def _mk(source: str = "dirty_path", sr: bool = False):
     def eng(row, work):
         import shutil
 
         src = ROOT / row[source]
         d = work / ("input" + src.suffix)
         shutil.copy(src, d)
-        meta = run_v2(d, work / "out.svg", refine=refine, geometry=geometry, keep_aspect=False, sr=sr)
-        return (work / "out.svg").read_text(encoding="utf-8"), {k: meta[k] for k in ("kind", "route")}
+        meta = run_v2(d, work / "out.svg", keep_aspect=False, sr=sr)
+        return (work / "out.svg").read_text(encoding="utf-8"), {k: meta.get(k) for k in ("kind", "route")}
     return eng
 
 
 try:
     from refine.bench_engines import register
 
-    register("v2", _mk(False))
-    register("v2_refine", _mk(True))
-    register("v2_openvec", _mk(False, "openvec"))
-    register("v2_sr", _mk(False, sr=True))
+    register("v2", _mk())
+    register("v2_sr", _mk(sr=True))
     # clean input: the transparent GT render itself (a sharp PNG export)
-    register("v2_clean", _mk(False, source="gt_png"))
+    register("v2_clean", _mk(source="gt_png"))
 except Exception:  # noqa: BLE001
     pass
 
@@ -355,12 +261,10 @@ def main(argv: list[str] | None = None) -> None:
     ap = argparse.ArgumentParser(description="Vectorize with runner v2")
     ap.add_argument("--dirty", type=Path, required=True)
     ap.add_argument("--out", type=Path, required=True)
-    ap.add_argument("--refine", action="store_true")
     ap.add_argument("--sr", action="store_true", help="4x MambaIRv2 super-resolution pre-pass (slow on CPU)")
-    ap.add_argument("--geometry", choices=["sp", "openvec"], default="sp")
     ap.add_argument("--meta-out", type=Path, default=None)
     a = ap.parse_args(argv)
-    meta = run_v2(a.dirty, a.out, refine=a.refine, geometry=a.geometry, sr=a.sr)
+    meta = run_v2(a.dirty, a.out, sr=a.sr)
     if a.meta_out:
         a.meta_out.write_text(json.dumps(meta, indent=2), encoding="utf-8")
     print(json.dumps(meta, indent=2))
