@@ -213,7 +213,8 @@ def run_v2(
     from refine.inkvec_trace import self_fidelity as _self_fid, trace_full
 
     lossy = ("--lossy", "on") if restored else ()
-    svg = trace_full(dirty, Path(flat_dir.name) / "fallback.svg", extra=(*lossy, *inkvec_extra))
+    # No time limit: this is the last route, as in Rust (a large photo can take minutes).
+    svg = trace_full(dirty, Path(flat_dir.name) / "fallback.svg", extra=(*lossy, *inkvec_extra), timeout=None)
     meta["route"] = "restored_fallback" if restored else "inkvec_fallback"
     try:
         meta["self_fidelity"] = _self_fid(svg, dirty)

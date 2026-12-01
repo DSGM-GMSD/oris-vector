@@ -170,7 +170,8 @@ def self_fidelity(svg_text: str, png: Path, side: int = 256) -> dict[str, float]
     return {"self_ssim": float(s), "self_l1": float(np.abs(a - b).mean())}
 
 
-def trace_full(png: Path, out_svg: Path, extra: Sequence[str] = (), *, use_full_args: bool = True) -> str:
+def trace_full(png: Path, out_svg: Path, extra: Sequence[str] = (), *, use_full_args: bool = True,
+               timeout: float | None = 600) -> str:
     exe = inkvec_bin()
     if exe is None:
         raise RuntimeError("inkvec binary not found (set INKVEC_BIN)")
@@ -184,7 +185,7 @@ def trace_full(png: Path, out_svg: Path, extra: Sequence[str] = (), *, use_full_
     else:
         base = ()
     p = subprocess.run([exe, str(png), "-o", str(out_svg), "-q", *base, *extra],
-                       capture_output=True, text=True, timeout=600)
+                       capture_output=True, text=True, timeout=timeout)
     if p.returncode != 0 or not Path(out_svg).exists():
         raise RuntimeError(f"inkvec failed ({p.returncode}): {p.stderr[-400:]}")
     svg = clean_svg(Path(out_svg).read_text(encoding="utf-8"))
