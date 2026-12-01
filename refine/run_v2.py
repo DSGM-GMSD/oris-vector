@@ -17,6 +17,7 @@ import argparse
 import json
 import re
 import sys
+import subprocess
 import tempfile
 import time
 from pathlib import Path
@@ -90,6 +91,11 @@ CLEAN_ROUTE = True
 # weights are missing.
 RESTORE = True
 
+
+# Tier 3 palette for crisp-but-noisy inputs (see the end of run_v2).
+TIER3_NOISY_COLORS = 16
+TIER3_NOISY_MERGE = 0.08
+TIER3_TIMEOUT_S = 300
 
 # Optional 4x MambaIRv2 super-resolution pre-pass (refine/sr.py, Apache-2.0); off by
 # default on CPU (~30-60s/image), enable via --sr for small/low-res logos.
@@ -213,15 +219,28 @@ def run_v2(
     from refine.inkvec_trace import self_fidelity as _self_fid, trace_full
 
     lossy = ("--lossy", "on") if restored else ()
-    tier2_svg = Path(flat_dir.name) / "restored_direct.svg"
-    if restored and tier2_svg.exists():
-        # Tier 2 traced this same image with these same options and missed its gate:
-        # reuse that trace instead of making it again (Inkvec is deterministic).
-        svg = tier2_svg.read_text(encoding="utf-8")
-        meta["reused_tier2"] = True
-    else:
-        # No time limit: this is the last route, as in Rust (a large photo can take minutes).
-        svg = trace_full(dirty, Path(flat_dir.name) / "fallback.svg", extra=(*lossy, *inkvec_extra), timeout=None)
+    # When Tier 2 traced the restored image and missed its gate, the input is crisp but
+    # noisy (a photographed sign, a scan): the 64-ink palette traces the noise as colour
+    # patches. A smaller palette with a wider merge keeps the drawing with ~0.6x the
+    # nodes; blind A/B on 8 real images: 7 preferred, 1 tie, 0 worse (PLAN.md, Fase 2).
+    # Blurry inputs that skipped Tier 2 keep the full palette, where the same change
+    # lost detail (3 of 4 worse). Explicit --colors/--merge win. Same rule as Rust.
+    palette: tuple[str, ...] = ()
+    if restored and (Path(flat_dir.name) / "restored_direct.svg").exists():
+        if "--colors" not in inkvec_extra:
+            palette += ("--colors", str(TIER3_NOISY_COLORS))
+        if "--merge" not in inkvec_extra:
+            palette += ("--merge", str(TIER3_NOISY_MERGE))
+        meta["noisy_palette"] = True
+    # Gradient fitting can run away on some photos (bench_real ov241: > 95 min, while
+    # --time-budget does not bound it). Past TIER3_TIMEOUT_S the trace is redone with
+    # flat fills, which took 28 s there.
+    fb = Path(flat_dir.name) / "fallback.svg"
+    try:
+        svg = trace_full(dirty, fb, extra=(*lossy, *palette, *inkvec_extra), timeout=TIER3_TIMEOUT_S)
+    except subprocess.TimeoutExpired:
+        svg = trace_full(dirty, fb, extra=(*lossy, *palette, "--no-gradients", *inkvec_extra), timeout=None)
+        meta["no_gradients_after_timeout"] = True
     meta["route"] = "restored_fallback" if restored else "inkvec_fallback"
     try:
         meta["self_fidelity"] = _self_fid(svg, dirty)

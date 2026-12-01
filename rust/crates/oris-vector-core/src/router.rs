@@ -20,6 +20,9 @@ const EDITABILITY_MAX_SIDE: u32 = 300;
 const GRAD_SELF_SSIM: f64 = 0.92;
 const CLEAN_ALPHA_SSIM: f64 = 0.88;
 const RESTORED_DIRECT_SSIM: f64 = 0.90;
+/// Tier 3 palette for crisp-but-noisy inputs (see run_vectorize).
+const TIER3_NOISY_COLORS: u32 = 16;
+const TIER3_NOISY_MERGE: f64 = 0.08;
 const GRAD_FRAC_MIN: f64 = 0.11;
 const CLEAN_OPAQUE_GRAD_MIN: f64 = 0.04;
 const GRAD_MAX_SPREAD: f64 = 2.8;
@@ -261,9 +264,8 @@ pub fn run_vectorize(
         flat_rgb.clone()
     };
 
-    // A Tier 2 trace that misses its gate is the very trace Tier 3 would make (same
-    // image, same options), so it is kept and reused instead of tracing twice.
-    let mut tier2_trace: Option<(String, Option<f64>)> = None;
+    // Whether Tier 2 traced the restored image (and missed its gate).
+    let mut tier2_trace = false;
     if restored_used {
         let es = edge_spread(&work_rgb);
         let (es_lim, need_ssim) = if orig_es < 3.5 {
@@ -290,28 +292,37 @@ pub fn run_vectorize(
                         t0,
                     );
                 }
-                tier2_trace = Some((raw_svg, ssim));
+                tier2_trace = true;
             }
         }
     }
 
     // 3) Fallback: Inkvec quality trace on restored (or flat) RGB
-    let (raw_svg, ssim) = match tier2_trace {
-        Some(t) => t,
-        None => {
-            let work_rgba = rgb_to_rgba_bytes(&work_rgb);
-            let iv_opts = build_inkvec_opts(opts, max_side, false, false);
-            let traced = if restored_used {
-                inkvec::trace_rgba_restored(&work_rgba, w, h, &iv_opts)
-            } else {
-                inkvec::trace_rgba(&work_rgba, w, h, &iv_opts)
-            }
-            .map_err(|e| crate::Error::Inkvec(e.to_string()))?;
-            let raw_svg = clean_svg_comments(&traced.svg);
-            let ssim = self_fidelity(&raw_svg, &work_rgb, 256).ok().map(|x| x.0);
-            (raw_svg, ssim)
+    // Tier 3. When Tier 2 traced the restored image and missed its gate, the input is
+    // crisp but noisy (a photographed sign, a scan): its 64-ink palette traces the noise
+    // as colour patches. A smaller palette with a wider merge keeps the drawing with
+    // ~0.6x the nodes; blind A/B on 8 real images: 7 preferred, 1 tie, 0 worse
+    // (PLAN.md, Fase 2). Blurry inputs that skipped Tier 2 keep the full palette, where
+    // the same change lost detail (3 of 4 worse). Explicit --colors/--merge win.
+    let simplify_palette = tier2_trace;
+    let work_rgba = rgb_to_rgba_bytes(&work_rgb);
+    let mut iv_opts = build_inkvec_opts(opts, max_side, false, false);
+    if simplify_palette {
+        if opts.colors.is_none() {
+            iv_opts.colors = TIER3_NOISY_COLORS;
         }
-    };
+        if opts.merge.is_none() {
+            iv_opts.merge = TIER3_NOISY_MERGE;
+        }
+    }
+    let traced = if restored_used {
+        inkvec::trace_rgba_restored(&work_rgba, w, h, &iv_opts)
+    } else {
+        inkvec::trace_rgba(&work_rgba, w, h, &iv_opts)
+    }
+    .map_err(|e| crate::Error::Inkvec(e.to_string()))?;
+    let raw_svg = clean_svg_comments(&traced.svg);
+    let ssim = self_fidelity(&raw_svg, &work_rgb, 256).ok().map(|x| x.0);
     finish_svg(
         raw_svg,
         w,
